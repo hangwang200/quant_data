@@ -11,6 +11,7 @@ import math
 
 import pandas as pd
 
+from backend import market
 from backend.db.conn import connect, query_df
 
 _BASE = "https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis"
@@ -138,8 +139,8 @@ def get(code: str, refresh: bool = False) -> list[dict]:
     """返回各报告期结构（新→旧）。缓存超过 TTL_DAYS 天才重新拉取；拉取失败时回退到缓存。"""
     have = query_df("SELECT report_date, data, fetched_at FROM balance_sheet WHERE code = ? ORDER BY report_date DESC",
                     [code])
-    stale = have.empty or refresh or (dt.datetime.now() - pd.Timestamp(have.fetched_at.max()).to_pydatetime()
-                                      > dt.timedelta(days=TTL_DAYS))
+    stale = market.current() != "us" and (have.empty or refresh or (dt.datetime.now() - pd.Timestamp(have.fetched_at.max()).to_pydatetime()
+                                      > dt.timedelta(days=TTL_DAYS)))   # 美股由 ETL 写入，不按需拉取
     if stale:
         try:
             df = fetch(code)

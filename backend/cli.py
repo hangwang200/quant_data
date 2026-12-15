@@ -6,8 +6,10 @@ python -m backend.cli prices              # 仅增量更新行情
 python -m backend.cli financials --date 2024-12-31   # 下载指定报告期财报
 python -m backend.cli factors             # 仅重建因子表
 python -m backend.cli st                  # 历史 ST 状态（baostock，较慢，建议每月一次）
+python -m backend.cli stinfo              # ST 看板：当前 ST 股的扣非、审计意见、公告标题
 python -m backend.cli dividends           # 分红送配（全部历史报告期）
 python -m backend.cli members             # 沪深300/中证500 历史成分股（每月末快照）
+python -m backend.cli us                  # 纳斯达克100：成分股 + 行情 + 财报 + 因子（写入 data/us.duckdb）
 """
 import argparse
 import datetime as dt
@@ -41,6 +43,9 @@ def main(argv=None):
     fx = sub.add_parser("finextra")
     fx.add_argument("--date", action="append", help="报告期 YYYY-MM-DD，可多次指定；不指定则补齐全部历史")
     sub.add_parser("factors")
+    sub.add_parser("stinfo")
+    us = sub.add_parser("us")
+    us.add_argument("--skip-financials", action="store_true")
     a = p.parse_args(argv)
 
     from backend.etl import pipeline
@@ -69,6 +74,12 @@ def main(argv=None):
     elif a.cmd == "finextra":
         from backend.etl import fin_extra
         fin_extra.sync_fin_extra([dt.date.fromisoformat(d) for d in a.date] if a.date else None)
+    elif a.cmd == "us":
+        from backend.etl.us import sync_us
+        sync_us(skip_financials=a.skip_financials)
+    elif a.cmd == "stinfo":
+        from backend.etl.st_info import sync_st_info
+        sync_st_info()
     elif a.cmd == "factors":
         build_all()
 

@@ -169,3 +169,23 @@ ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS due_1y        DOUBLE;  -- 一年�
 ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS short_bond    DOUBLE;  -- 应付短期债券
 ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS note_payable  DOUBLE;  -- 应付票据
 ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS total_cur_liab DOUBLE; -- 流动负债合计
+
+-- ST 看板：当前 ST 股票的扣非净利润、审计意见等（东方财富利润表 + 资产负债表）
+CREATE TABLE IF NOT EXISTS st_fin (
+    code VARCHAR, report_date DATE, revenue DOUBLE, total_profit DOUBLE, deduct_profit DOUBLE,
+    parent_equity DOUBLE, opinion VARCHAR,
+    PRIMARY KEY (code, report_date)
+);
+
+-- ST 看板：近期公告标题
+CREATE TABLE IF NOT EXISTS st_notice (
+    code VARCHAR, notice_date DATE, title VARCHAR, art_code VARCHAR,
+    PRIMARY KEY (code, art_code)
+);
+
+-- ST 看板：退市股的历史财报（financial_report 不含退市股；单独存放，不影响回测），用于摘帽概率的历史样本
+CREATE TABLE IF NOT EXISTS st_hist_fin (
+    code VARCHAR, report_date DATE, effective_date DATE, revenue DOUBLE, net_profit DOUBLE, net_profit_yoy DOUBLE,
+    total_profit DOUBLE, bps DOUBLE, roe DOUBLE, ocf_ps DOUBLE,
+    PRIMARY KEY (code, report_date)
+);

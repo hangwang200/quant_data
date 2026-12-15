@@ -20,6 +20,7 @@ import bisect
 import numpy as np
 import pandas as pd
 
+from backend.market import current as current_market
 from backend.backtest import universe as U
 from backend.db.conn import query_df
 from backend.factor_diag import SECTOR_OF, STYLES
@@ -115,6 +116,8 @@ def _view(group: pd.DataFrame, ind: pd.DataFrame, sty: pd.DataFrame, ind_x: pd.D
 
 def _bench_codes(benchmark: str):
     """返回函数 d -> 基准成分代码集合（None 表示全部沪市股票）。"""
+    if benchmark == "us.NDX":
+        return lambda d, codes: U.universe_codes("ndx", d)
     idx = {"sh.000300": "hs300", "sh.000905": "zz500"}.get(benchmark)
     if idx is None:
         return lambda d, codes: {c for c in codes if c.startswith("sh.")}
@@ -164,7 +167,7 @@ def attribute(weights: dict, nav: pd.Series, benchmark: str) -> dict:
             r = cf[i].astype(float) / cf[ip].astype(float) - 1
         r = np.nan_to_num(r)
         traded = np.isfinite(close[i, j])
-        if traded.sum() < 100:
+        if traded.sum() < (50 if current_market() == "us" else 100):
             continue
         f, market, r2 = solve_day(X[traded], r[j[traded]], mv[traded])
         w = np.zeros(n)

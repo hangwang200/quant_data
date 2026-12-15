@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from backend import market
 from backend.backtest import universe as U
 from backend.db.conn import query_df
 from backend.formula import all_factors
@@ -57,6 +58,8 @@ class BacktestParams:
 
 
 def _stamp(d: dt.date) -> float:
+    if market.current() == "us":  # 美股无印花税
+        return 0.0
     return 0.0005 if d >= STAMP_CUT else 0.001
 
 

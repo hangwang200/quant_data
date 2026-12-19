@@ -618,8 +618,8 @@ class FinDownloadReq(BaseModel):
 
 @app.get("/api/financials/sectors")
 def financial_sectors():
-    from backend.fin_deciles import SECTORS
-    return list(SECTORS)
+    from backend.fin_deciles import SECTORS, SUBSETS
+    return list(SECTORS) + list(SUBSETS)
 
 
 @app.get("/api/financials/deciles")

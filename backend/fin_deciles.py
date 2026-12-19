@@ -58,6 +58,12 @@ US_SECTORS = {
 SECTORS = {k: v.split("|") + [x for x in US_SECTORS[k].split("|") if x] for k, v in SECTORS.items()}
 _SECTOR_OF = {ind: k for k, v in SECTORS.items() for ind in v}
 
+# 跨大类的行业子集：只用于指标分层的行业筛选，不参与 SECTORS（归因、诊断按 SECTORS 互斥分类做回归）
+SUBSETS = {
+    "快消": ["农副食品加工业", "食品制造业", "酒、饮料和精制茶制造业", "零售业",
+             "软饮料与不含酒精饮料", "包装食品与肉类", "日常消费品零售"],
+}
+
 
 def sector_of(industry) -> str:
     """细分行业 -> 行业大类；不在归类表里的返回"未分类"。"""
@@ -85,6 +91,11 @@ INDICATORS = {
         "formula": "(经营活动现金流量净额 − 应交税费 − 其他应付款 − 其他流动负债) ÷ 销售收现",
         "needs": {"op_cash_net": "经营活动现金流量净额", "tax_payable": "应交税费", "other_payable": "其他应付款",
                   "other_cur_liab": "其他流动负债", "sales_cash": "销售商品、提供劳务收到的现金"},
+    },
+    "sale_expense_ratio": {
+        "label": "销售费用率",
+        "formula": "销售费用 ÷ 营业收入（报告期累计）",
+        "needs": {"sale_expense": "销售费用（利润表）", "revenue": "营业收入"},
     },
     "receivable_other_pay": {
         "label": "应收账款其他应付比",
@@ -156,6 +167,17 @@ def _receivable_other_pay() -> pd.DataFrame:
     return _result(d, _ratio(d.receivable, d.other_payable))
 
 
+def _sale_expense_ratio() -> pd.DataFrame:
+    d = _extra()[["code", "report_date", "effective_date", "sale_expense"]]
+    fr = query_df("SELECT code, report_date, effective_date AS eff_fr, revenue FROM financial_report")
+    fr["report_date"] = pd.to_datetime(fr.report_date)
+    fr["eff_fr"] = pd.to_datetime(fr.eff_fr)
+    m = d.merge(fr, on=["code", "report_date"])
+    m["effective_date"] = m[["effective_date", "eff_fr"]].max(axis=1)
+    # 销售费用为 0 通常是未披露而非真的没有，按缺失处理
+    return _result(m, _ratio(m.sale_expense.where(m.sale_expense > 0), m.revenue) * 100)
+
+
 def _ocf_net_margin() -> pd.DataFrame:
     d = _extra()
     num = d.op_cash_net - d.tax_payable.fillna(0) - d.other_payable.fillna(0) - d.other_cur_liab.fillna(0)
@@ -176,7 +198,7 @@ def _cash_out_profit_gap() -> pd.DataFrame:
 
 _COMPUTE = {"profit_revenue_gap": _profit_revenue_gap, "inventory_other_pay": _inventory_other_pay,
             "receivable_other_pay": _receivable_other_pay, "ocf_net_margin": _ocf_net_margin,
-            "cash_out_profit_gap": _cash_out_profit_gap}
+            "cash_out_profit_gap": _cash_out_profit_gap, "sale_expense_ratio": _sale_expense_ratio}
 
 
 def _asof(values: pd.DataFrame, dates: list[dt.date]) -> dict:
@@ -194,6 +216,8 @@ def _asof(values: pd.DataFrame, dates: list[dt.date]) -> dict:
 def _in_sector(df: pd.DataFrame, sector: str | None) -> pd.DataFrame:
     if not sector:
         return df
+    if sector in SUBSETS:
+        return df[df.industry.isin(SUBSETS[sector])]
     if sector not in SECTORS:
         raise ValueError(f"未知行业大类: {sector}")
     return df[df.industry.isin(SECTORS[sector])]

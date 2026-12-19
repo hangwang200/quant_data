@@ -9,7 +9,7 @@ import pandas as pd
 import requests
 
 from backend.config import FIN_START_YEAR
-from backend.db.conn import log_etl, query_df, upsert_df
+from backend.db.conn import connect, log_etl, query_df, upsert_df
 from backend.etl import akshare_src
 
 log = logging.getLogger("etl")
@@ -19,6 +19,7 @@ BAL = {"INVENTORY": "inventory", "ACCOUNTS_RECE": "receivable", "TOTAL_OTHER_PAY
        "MONETARYFUNDS": "cash", "TRADE_FINASSET": "trade_fin", "SHORT_LOAN": "short_loan",
        "NONCURRENT_LIAB_1YEAR": "due_1y", "SHORT_BOND_PAYABLE": "short_bond", "NOTE_PAYABLE": "note_payable",
        "TOTAL_CURRENT_LIAB": "total_cur_liab"}
+INCOME = {"SALE_EXPENSE": "sale_expense"}
 CASH = {"TOTAL_OPERATE_OUTFLOW": "op_cash_out", "NETCASH_OPERATE": "op_cash_net", "SALES_SERVICES": "sales_cash"}
 
 
@@ -50,8 +51,9 @@ def _code(secucode: str) -> str:
 
 def fetch_period(period: dt.date) -> pd.DataFrame:
     bal, cash = _fetch("RPT_F10_FINANCE_GBALANCE", period), _fetch("RPT_F10_FINANCE_GCASHFLOW", period)
+    inc = _fetch("RPT_F10_FINANCE_GINCOME", period)
     parts = []
-    for df, mp in ((bal, BAL), (cash, CASH)):
+    for df, mp in ((bal, BAL), (cash, CASH), (inc, INCOME)):
         if df.empty:
             continue
         d = df[["SECUCODE", "NOTICE_DATE"] + [c for c in mp if c in df.columns]].rename(columns=mp)
@@ -73,11 +75,39 @@ def fetch_period(period: dt.date) -> pd.DataFrame:
     out["effective_date"] = out.notice_date.map(lambda x: min(x, dl) if pd.notna(x) else dl)
     cols = ["code", "report_date", "notice_date", "effective_date", "inventory", "receivable", "other_payable",
             "tax_payable", "other_cur_liab", "op_cash_out", "op_cash_net", "sales_cash",
-            "cash", "trade_fin", "short_loan", "due_1y", "short_bond", "note_payable", "total_cur_liab"]
+            "cash", "trade_fin", "short_loan", "due_1y", "short_bond", "note_payable", "total_cur_liab", "sale_expense"]
     for c in cols:
         if c not in out:
             out[c] = None
     return out[cols]
+
+
+def sync_sale_expense(periods: list[dt.date] | None = None):
+    """只补销售费用一列（利润表，每期约 12 个请求）；不动 fin_extra 的其他字段。已有该字段的期跳过。"""
+    all_p = periods or akshare_src.report_periods(FIN_START_YEAR)
+    if periods is None:
+        have = query_df("SELECT report_date, count(sale_expense) n FROM fin_extra GROUP BY 1")
+        have = {pd.Timestamp(d).date() for d in have.report_date[have.n > 1000]}
+        all_p = [p for p in all_p if p not in have]
+    log.info("sale_expense: %d periods", len(all_p))
+    errors = []
+    for p in all_p:
+        try:
+            d = _fetch("RPT_F10_FINANCE_GINCOME", p)
+            if d.empty or "SALE_EXPENSE" not in d:
+                continue
+            d = pd.DataFrame({"code": d.SECUCODE.map(_code), "sale_expense": pd.to_numeric(d.SALE_EXPENSE)})
+            d = d.dropna().drop_duplicates("code", keep="last").assign(report_date=p)
+            with connect(read_only=False) as con:
+                con.register("_se", d)
+                con.execute("""UPDATE fin_extra t SET sale_expense = s.sale_expense FROM _se s
+                               WHERE t.code = s.code AND t.report_date = s.report_date""")
+                con.unregister("_se")
+            log.info("sale_expense %s: %d rows", p, len(d))
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{p}: {e!r}"[:200])
+            log.warning("sale_expense %s failed: %r", p, e)
+    log_etl("sale_expense", "ok" if not errors else "partial", f"{len(all_p)} periods; " + "; ".join(errors[:3]))
 
 
 def sync_fin_extra(periods: list[dt.date] | None = None, refresh_recent: int = 2):

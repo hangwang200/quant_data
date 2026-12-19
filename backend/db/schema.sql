@@ -169,6 +169,7 @@ ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS due_1y        DOUBLE;  -- 一年�
 ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS short_bond    DOUBLE;  -- 应付短期债券
 ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS note_payable  DOUBLE;  -- 应付票据
 ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS total_cur_liab DOUBLE; -- 流动负债合计
+ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS sale_expense   DOUBLE; -- 销售费用（利润表，累计）
 
 -- ST 看板：当前 ST 股票的扣非净利润、审计意见等（东方财富利润表 + 资产负债表）
 CREATE TABLE IF NOT EXISTS st_fin (

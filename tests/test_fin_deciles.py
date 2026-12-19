@@ -38,3 +38,22 @@ def test_asof_ignores_unannounced_and_stale():
 
 def test_sector_of():
     assert F.sector_of("医药制造业") == "医药卫生" and F.sector_of("不存在") == "未分类"
+
+
+def test_fmcg_subset_filters_without_changing_sector_of():
+    df = pd.DataFrame({"code": ["a", "b", "c"], "industry": ["食品制造业", "零售业", "医药制造业"]})
+    assert F._in_sector(df, "快消").code.tolist() == ["a", "b"]
+    assert F.sector_of("食品制造业") == "消费"          # 子集不改变大类归属
+    assert "快消" not in F.SECTORS
+
+
+def test_sale_expense_ratio_in_percent(monkeypatch):
+    d = pd.DataFrame({"code": ["a", "b"], "report_date": pd.to_datetime(["2025-06-30"] * 2),
+                      "effective_date": pd.to_datetime(["2025-08-01"] * 2), "sale_expense": [20.0, 0.0]})
+    fr = pd.DataFrame({"code": ["a", "b"], "report_date": pd.to_datetime(["2025-06-30"] * 2),
+                       "eff_fr": pd.to_datetime(["2025-08-20"] * 2), "revenue": [100.0, 100.0]})
+    monkeypatch.setattr(F, "_extra", lambda: d)
+    monkeypatch.setattr(F, "query_df", lambda *a, **k: fr.rename(columns={"eff_fr": "eff_fr"}).copy())
+    r = F._sale_expense_ratio()
+    assert r.code.tolist() == ["a"] and r.value.iloc[0] == 20.0          # 0 视为未披露
+    assert r.effective_date.iloc[0] == pd.Timestamp("2025-08-20")        # 取两表较晚者，避免未来函数

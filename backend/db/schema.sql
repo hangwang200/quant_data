@@ -189,3 +189,20 @@ CREATE TABLE IF NOT EXISTS st_hist_fin (
     total_profit DOUBLE, bps DOUBLE, roe DOUBLE, ocf_ps DOUBLE,
     PRIMARY KEY (code, report_date)
 );
+
+-- ST 看板：业绩预告（东方财富结构化数据）
+CREATE TABLE IF NOT EXISTS st_forecast (
+    code VARCHAR, report_date DATE, item VARCHAR, notice_date DATE, lower DOUBLE, upper DOUBLE,
+    PRIMARY KEY (code, report_date, item)
+);
+
+-- ST 看板：股权质押比例（中登，全部股东合计占总股本 %；没有质押的股票记 0）
+CREATE TABLE IF NOT EXISTS st_pledge (
+    code VARCHAR PRIMARY KEY, trade_date DATE, ratio DOUBLE
+);
+
+-- ST 看板：公告正文摘录（kind: reason 戴帽原因 / occupy 资金占用 / investor 重整投资人）
+CREATE TABLE IF NOT EXISTS st_text (
+    code VARCHAR, kind VARCHAR, art_code VARCHAR, notice_date DATE, title VARCHAR, excerpt VARCHAR,
+    PRIMARY KEY (code, kind)
+);

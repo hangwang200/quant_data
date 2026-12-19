@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { isUs as marketIsUs, setMarket } from '../lib/market'
 import { BalanceSheet } from '../components/BalanceSheet'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Badge, Card, ErrorBox, Loading, PageHeader, Segmented } from '../components/ui'
@@ -220,7 +221,8 @@ function FinCharts({ code, win, last }: { code: string; win: Win; last: string }
           series: [
             { name: '营业支出', type: 'bar', stack: 'e', data: data.map(r => yi(r.op_cost)), barMaxWidth: 18 },
             { name: '销售费用', type: 'bar', stack: 'e', data: data.map(r => yi(r.sell_exp)) },
-            { name: '管理费用', type: 'bar', stack: 'e', data: data.map(r => yi(r.admin_exp)) },
+            { name: marketIsUs ? '其他营业费用' : '管理费用', type: 'bar', stack: 'e', data: data.map(r => yi(r.admin_exp)) },
+            ...(marketIsUs ? [{ name: '研发费用', type: 'bar' as const, stack: 'e', data: data.map(r => yi(r.rd_exp)) }] : []),
             { name: '财务费用', type: 'bar', stack: 'e', data: data.map(r => yi(r.fin_exp)) },
           ],
         }} />
@@ -230,7 +232,7 @@ function FinCharts({ code, win, last }: { code: string; win: Win; last: string }
 }
 
 export default function Stock() {
-  const { code = 'sh.600519' } = useParams()
+  const { code = marketIsUs ? 'AAPL' : 'sh.600519' } = useParams()
   const nav = useNavigate()
   const [win, setWinRaw] = useState<Win>(loadWin)
   const setWin = (w: Win) => { setWinRaw(w); try { localStorage.setItem(WIN_KEY, JSON.stringify(w)) } catch { /* ignore */ } }
@@ -240,7 +242,10 @@ export default function Stock() {
   const last = data?.kline.length ? String(data.kline[data.kline.length - 1].date) : ''
   const kline = useMemo(() => (data ? inWin(data.kline, 'date', win, last) : []), [data, win, last])
 
-  const search = <StockSearch onSelect={r => nav(`/stock/${r.code}`)} />
+  const isUs = !/^(sh|sz|bj)\./.test(code)
+  // 打开另一个市场的股票时切换市场，财报等接口才会读对应的库
+  useEffect(() => { if (isUs !== marketIsUs) setMarket(isUs ? 'us' : 'cn', `#/stock/${code}`) }, [isUs, code])
+  const search = <StockSearch us placeholder={marketIsUs ? '搜索美股代码或名称…' : '搜索 A 股或美股…'} onSelect={r => nav(`/stock/${r.code}`)} />
   if (error) return <><PageHeader eyebrow="Stock" title="个股看板" right={search} /><ErrorBox error={error} /></>
   if (!data) return <Loading />
   const b = data.basic, s = data.snapshot ?? {}
@@ -258,7 +263,7 @@ export default function Stock() {
             <h2 className="text-[24px] font-bold">{b.name}</h2>
             <span className="num text-muted">{shortCode(b.code)}</span>
             {b.industry && <Badge tone="accent">{b.industry}</Badge>}
-            {b.universe_src && <Badge>{b.universe_src === 'hs300' ? '沪深300' : '中证500'}</Badge>}
+            {b.universe_src && <Badge>{isUs ? '纳斯达克100（含历史成分）' : b.universe_src === 'hs300' ? '沪深300' : '中证500'}</Badge>}
             {b.status === 0 && <Badge tone="warn">已退市 {b.out_date}</Badge>}
             {s.is_st === 1 && <Badge tone="up">ST</Badge>}
           </div>
@@ -278,7 +283,7 @@ export default function Stock() {
         <Metric label="营收同比" value={pct(s.revenue_yoy, 1, true)} />
         <Metric label="60日波动率" value={pct(s.vol_60, 1)} />
         <Metric label="股息率(TTM)" value={pct(s.dividend_yield, 2)} hint={s.payout_ratio != null ? `分红率 ${fmt(s.payout_ratio, 0)}%` : undefined} />
-        <Metric label="流通市值" value={`${fmt(s.float_mv, 0)}亿`} />
+        <Metric label={isUs ? '市值(美元)' : '流通市值'} value={`${fmt(s.float_mv, 0)}亿`} />
       </div>
 
       <div className="sticky top-0 z-10 -mx-1 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface/95 px-4 py-2.5 backdrop-blur">

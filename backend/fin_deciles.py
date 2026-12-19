@@ -22,6 +22,7 @@ import datetime as dt
 import numpy as np
 import pandas as pd
 
+from backend import market
 from backend.backtest import universe as U
 from backend.db.conn import query_df
 
@@ -41,7 +42,20 @@ SECTORS = {
     "金融": "货币金融服务|资本市场服务|保险业|其他金融业",
     "商务科研服务": "商务服务业|专业技术服务业|研究和试验发展|科技推广和应用服务业|租赁业|综合",
 }
-SECTORS = {k: v.split("|") for k, v in SECTORS.items()}
+# 美股（GICS 子行业，东方财富中文名）
+US_SECTORS = {
+    "资源能源": "石油天然气设备与服务|石油与天然气的勘探与生产",
+    "原材料": "商品化工",
+    "装备制造": "航天航空与国防|汽车制造商|工业集团企业|电气部件与设备|建筑机械与重型运输设备",
+    "科技传媒": "应用软件|半导体产品|互联网服务与基础设施|半导体材料与设备|电脑硬件、储存设备及电脑周边|互动媒体与服务|有线和卫星电视|通信设备|系统软件|广播|无线电信业务|电影与娱乐|技术产品经销商|信息科技咨询与其它服务|出版|互动家庭娱乐",
+    "消费": "酒店、度假村与豪华游轮|多品类零售|软饮料与不含酒精饮料|消闲设施|消闲用品|日常消费品零售|包装食品与肉类|其他专卖店|服装、服饰与奢侈品|汽车零售|服装零售|餐馆|赌场与赌博",
+    "医药卫生": "生物科技|医疗保健设备|医疗保健用品|制药|保健护理产品经销商|生命科学工具和服务",
+    "公用交运环保": "电力公用事业|客运航空公司|航空货运与物流|地面货运|铁路",
+    "地产建筑": "建筑与工程|其他专门REIT",
+    "金融": "",
+    "商务科研服务": "数据处理与外包服务|综合支持服务|贸易公司与经销商|调查和咨询服务",
+}
+SECTORS = {k: v.split("|") + [x for x in US_SECTORS[k].split("|") if x] for k, v in SECTORS.items()}
 _SECTOR_OF = {ind: k for k, v in SECTORS.items() for ind in v}
 
 
@@ -186,6 +200,8 @@ def _in_sector(df: pd.DataFrame, sector: str | None) -> pd.DataFrame:
 
 
 def _min_stocks(sector: str | None) -> int:
+    if market.current() == "us":
+        return GROUPS * (2 if sector else 5)
     return GROUPS * (5 if sector else 20)
 
 
@@ -195,7 +211,8 @@ def _eligible(industry: pd.Series, ok: np.ndarray, neutral: bool) -> np.ndarray:
         return ok
     ind = industry.fillna("未分类").values
     size = pd.Series(ind[ok]).value_counts()
-    return ok & (pd.Series(ind).map(size).fillna(0).values >= MIN_INDUSTRY)
+    least = 3 if market.current() == "us" else MIN_INDUSTRY
+    return ok & (pd.Series(ind).map(size).fillna(0).values >= least)
 
 
 def _group_of(x: np.ndarray, industry: np.ndarray, neutral: bool) -> np.ndarray:
@@ -313,12 +330,17 @@ def decile_at(d: dt.date, sector: str | None = None, neutral: bool = False) -> l
     have = _available_fields()
     P = U.price_panel()
     cal, cidx = P["cal"], P["cidx"]
-    buy_d = next((x for x in cal if x > akshare_src.deadline(period)), None)
+    if market.current() == "us":  # 与 effective_date 的上限一致
+        def deadline(p):
+            return p + dt.timedelta(days=75)
+    else:
+        deadline = akshare_src.deadline
+    buy_d = next((x for x in cal if x > deadline(period)), None)
     if buy_d is None:
         raise ValueError(f"报告期 {period} 的披露截止日之后暂无行情")
-    dl = akshare_src.deadline(period)
+    dl = deadline(period)
     # 下一个不同的披露截止日（年报与一季报同为 4/30，需跳过）
-    nxt_dl = next(akshare_src.deadline(p) for p in _quarter_ends() if p > period and akshare_src.deadline(p) > dl)
+    nxt_dl = next(deadline(p) for p in _quarter_ends() if p > period and deadline(p) > dl)
     sell_d = max((x for x in cal if x <= nxt_dl), default=cal[-1])
     if sell_d <= buy_d:
         raise ValueError(f"报告期 {period} 的持有区间尚不足一个交易日")

@@ -664,6 +664,27 @@ def st_board_view():
         raise HTTPException(400, str(e))
 
 
+class StRefreshReq(BaseModel):
+    codes: list[str] = Field(min_length=1, max_length=50)
+
+
+@app.post("/api/st/refresh")
+def st_refresh(req: StRefreshReq):
+    """拉取关注股的最新公告、摘录和业绩预告。"""
+    from backend.etl import st_info
+    if current() == "us":
+        raise HTTPException(400, "ST 看板只适用于 A 股")
+    codes = [c for c in req.codes if c in set(st_info.current_st_codes())]
+    if not codes:
+        return {"errors": []}
+    if not _etl_lock.acquire(blocking=False):
+        raise HTTPException(409, "已有下载任务在运行")
+    try:
+        return {"errors": st_info.refresh(codes)}
+    finally:
+        _etl_lock.release()
+
+
 @app.post("/api/etl/financials")
 def download_financials(req: FinDownloadReq):
     """按报告期下载全市场财报（后台线程）。"""

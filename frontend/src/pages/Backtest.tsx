@@ -1,3 +1,4 @@
+import { isUs } from '../lib/market'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Loading, PageHeader, Segmented, cx } from '../components/ui'
@@ -34,7 +35,8 @@ const TEMPLATES: { name: string; factors: FactorIn[] }[] = [
   { name: '反转+低换手', factors: [{ name: 'mom_5', weight: 1, direction: 'low' }, { name: 'turnover_20', weight: 1, direction: 'low' }] },
 ]
 
-const UNIV_SHORT: Record<string, string> = { all: '全A', hs800: '300+500', hs300: '300', zz500: '500', core: '当前800' }
+const BENCH_NAME = isUs ? '纳斯达克100' : '沪深300'
+const UNIV_SHORT: Record<string, string> = { all: isUs ? '纳指100' : '全A', hs800: '300+500', hs300: '300', zz500: '500', core: isUs ? '当前成分' : '当前800' }
 
 interface CompareItem { run_id: string; name: string; params: Row; metrics: Record<string, any>; series: Result['series']; yearly: Result['yearly'] }
 
@@ -58,7 +60,7 @@ function CompareView({ items, onClose }: { items: CompareItem[]; onClose: () => 
         <TimeRange value={win} onChange={setWin} presets={['1Y', '3Y', '5Y', 'ALL']} />
         <Button variant="ghost" onClick={onClose}>返回</Button></div>}>
         <Chart height={400} option={{
-          legend: { data: [...items.map(i => i.name), '沪深300'] },
+          legend: { data: [...items.map(i => i.name), BENCH_NAME] },
           xAxis: { type: 'time', ...axisStyle(c), splitLine: { show: false } },
           yAxis: { type: 'value', scale: true, ...axisStyle(c) },
           dataZoom: [{ type: 'inside' }],
@@ -68,7 +70,7 @@ function CompareView({ items, onClose }: { items: CompareItem[]; onClose: () => 
               name: it.name, type: 'line' as const, showSymbol: false, data: cut(it, 'nav'),
               lineStyle: { width: 2, color: c.series[k % c.series.length] }, itemStyle: { color: c.series[k % c.series.length] },
             })),
-            { name: '沪深300', type: 'line', showSymbol: false, data: cut(items[0], 'bench'),
+            { name: BENCH_NAME, type: 'line', showSymbol: false, data: cut(items[0], 'bench'),
               lineStyle: { width: 1.2, color: c.faint, type: 'dashed' }, itemStyle: { color: c.faint } },
           ],
         }} />
@@ -233,7 +235,7 @@ export default function Backtest() {
   const [selected, setSelected] = useState<string[]>([])
   const [cmp, setCmp] = useState<CompareItem[] | null>(null)
   const [start, setStart] = useState('2015-01-01')
-  const [bench, setBench] = useState('sh.000300')
+  const [bench, setBench] = useState(isUs ? 'us.NDX' : 'sh.000300')
   const [slip, setSlip] = useState(0.1)
   const [res, setRes] = useState<Result | null>(null)
   const [err, setErr] = useState<string | null>(null)

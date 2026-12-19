@@ -1,3 +1,4 @@
+import { isUs, marketKey } from '../lib/market'
 import { useEffect, useMemo, useState } from 'react'
 import { Card, Empty, ErrorBox, Loading, PageHeader, Segmented } from '../components/ui'
 import { Chart, axisStyle } from '../components/Chart'
@@ -21,17 +22,17 @@ const RADAR: { key: string; label: string; invert?: boolean }[] = [
 ]
 
 function loadSaved(): Row[] {
-  try { return JSON.parse(localStorage.getItem('compare') ?? '') } catch { return [] }
+  try { return JSON.parse(localStorage.getItem(marketKey('compare')) ?? '') } catch { return [] }
 }
 
 export default function Compare() {
   const c = useColors()
   const [picked, setPicked] = useState<Row[]>(() => {
     const s = loadSaved()
-    return s.length ? s : [{ code: 'sh.600519', name: '贵州茅台' }, { code: 'sz.000858', name: '五粮液' }, { code: 'sh.600809', name: '山西汾酒' }]
+    return s.length ? s : isUs ? [{ code: 'AAPL', name: 'Apple Inc.' }, { code: 'MSFT', name: 'Microsoft Corporation' }, { code: 'NVDA', name: 'NVIDIA Corporation' }] : [{ code: 'sh.600519', name: '贵州茅台' }, { code: 'sz.000858', name: '五粮液' }, { code: 'sh.600809', name: '山西汾酒' }]
   })
   const [years, setYears] = useState(3)
-  useEffect(() => { try { localStorage.setItem('compare', JSON.stringify(picked)) } catch { /* ignore */ } }, [picked])
+  useEffect(() => { try { localStorage.setItem(marketKey('compare'), JSON.stringify(picked)) } catch { /* ignore */ } }, [picked])
 
   const codes = picked.map(p => p.code).join(',')
   const { data, error, loading } = useFetch<CompareRes>(codes ? `/api/compare?codes=${codes}&years=${years}` : null)

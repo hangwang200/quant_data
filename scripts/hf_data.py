@@ -1,4 +1,4 @@
-"""Sync data/quant.duckdb with a private Hugging Face dataset repo.
+"""Sync data/*.duckdb with a private Hugging Face dataset repo.
 
 Usage:
     python scripts/hf_data.py upload     # local -> HF
@@ -12,9 +12,8 @@ from pathlib import Path
 from huggingface_hub import HfApi, hf_hub_download, whoami
 
 REPO_NAME = "quant_data"
-FILENAME = "quant.duckdb"
+FILENAMES = ["quant.duckdb", "us.duckdb"]  # A 股、美股纳斯达克100
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-LOCAL_DB = DATA_DIR / FILENAME
 
 
 def repo_id() -> str:
@@ -22,27 +21,29 @@ def repo_id() -> str:
 
 
 def upload() -> None:
-    wal = LOCAL_DB.with_suffix(".duckdb.wal")
-    if wal.exists():
-        sys.exit(f"{wal.name} exists: close every DuckDB connection (or run CHECKPOINT) first.")
+    files = [DATA_DIR / f for f in FILENAMES if (DATA_DIR / f).exists()]
+    if not files:
+        sys.exit(f"no database found in {DATA_DIR}")
+    for db in files:
+        wal = db.with_suffix(".duckdb.wal")
+        if wal.exists():
+            sys.exit(f"{wal.name} exists: close every DuckDB connection (or run CHECKPOINT) first.")
     rid = repo_id()
     api = HfApi()
     api.create_repo(rid, repo_type="dataset", private=True, exist_ok=True)
-    print(f"Uploading {LOCAL_DB} ({LOCAL_DB.stat().st_size / 2**30:.2f} GiB) -> {rid} ...")
-    api.upload_file(
-        path_or_fileobj=str(LOCAL_DB),
-        path_in_repo=FILENAME,
-        repo_id=rid,
-        repo_type="dataset",
-        commit_message="Update quant.duckdb",
-    )
+    for db in files:
+        print(f"Uploading {db} ({db.stat().st_size / 2**30:.2f} GiB) -> {rid} ...")
+        api.upload_file(path_or_fileobj=str(db), path_in_repo=db.name, repo_id=rid, repo_type="dataset",
+                        commit_message=f"Update {db.name}")
     print(f"Done: https://huggingface.co/datasets/{rid}")
 
 
 def download() -> None:
     rid = repo_id()
-    path = hf_hub_download(rid, FILENAME, repo_type="dataset", local_dir=DATA_DIR)
-    print(f"Downloaded to {path}")
+    remote = set(HfApi().list_repo_files(rid, repo_type="dataset"))
+    for name in FILENAMES:
+        if name in remote:
+            print(f"Downloaded to {hf_hub_download(rid, name, repo_type='dataset', local_dir=DATA_DIR)}")
 
 
 if __name__ == "__main__":

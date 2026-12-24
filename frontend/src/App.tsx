@@ -14,6 +14,7 @@ import Analysis from './pages/Analysis'
 import Formulas from './pages/Formulas'
 import DataAdmin from './pages/DataAdmin'
 import StBoard from './pages/StBoard'
+import CbBoard from './pages/CbBoard'
 
 const NAV = [
   { to: '/', label: '市场总览', icon: 'M3 13h4v8H3zM10 8h4v13h-4zM17 3h4v18h-4z' },
@@ -24,12 +25,13 @@ const NAV = [
   { to: '/formulas', label: '公式因子', icon: 'M5 4h6M8 4v16M5 20h6M14 8l6 8M20 8l-6 8' },
   { to: '/backtest', label: '因子回测', icon: 'M4 19V5M4 19h16M8 15l4-4 3 3 5-6' },
   { to: '/financials', label: '财报数据', icon: 'M6 3h9l4 4v14H6zM9 12h7M9 16h7M9 8h3' },
+  { to: '/cb', label: '可转债', icon: 'M4 18h16M6 18V9l6-5 6 5v9M10 18v-5h4v5' },
   { to: '/st', label: 'ST 看板', icon: 'M12 3l10 18H2zM12 10v5M12 18v.5' },
   { to: '/data', label: '数据管理', icon: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3' },
 ]
 
 /** 美股没有 ST 制度 */
-const nav = NAV.filter(n => !(isUs && n.to === '/st'))
+const nav = NAV.filter(n => !(isUs && (n.to === '/st' || n.to === '/cb')))
 
 function Icon({ d }: { d: string }) {
   return (
@@ -134,6 +136,7 @@ function Shell() {
             <Route path="/analysis" element={<Analysis />} />
             <Route path="/formulas" element={<Formulas />} />
             <Route path="/st" element={<StBoard />} />
+            <Route path="/cb" element={<CbBoard />} />
             <Route path="/data" element={<DataAdmin />} />
           </Routes>
           </PageBoundary>

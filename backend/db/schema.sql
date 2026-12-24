@@ -207,3 +207,27 @@ CREATE TABLE IF NOT EXISTS st_text (
     code VARCHAR, kind VARCHAR, art_code VARCHAR, notice_date DATE, title VARCHAR, excerpt VARCHAR,
     PRIMARY KEY (code, kind)
 );
+
+-- 可转债：基本信息（同花顺发行列表 + 东方财富 F10）
+CREATE TABLE IF NOT EXISTS cb_basic (
+    code VARCHAR PRIMARY KEY, name VARCHAR, stock_code VARCHAR, stock_name VARCHAR,
+    listing_date DATE, delist_date DATE, maturity_date DATE, rating VARCHAR,
+    issue_size DOUBLE,          -- 发行规模（亿元）
+    coupon_text VARCHAR         -- 票面利率说明原文
+);
+
+-- 可转债：日频（东方财富价值分析）。收盘价、纯债价值、转股价值，溢价率为 %
+CREATE TABLE IF NOT EXISTS cb_daily (
+    code VARCHAR, date DATE, close DOUBLE, pure_value DOUBLE, conv_value DOUBLE,
+    premium DOUBLE, pure_premium DOUBLE,
+    PRIMARY KEY (code, date)
+);
+
+-- 可转债：当前快照（集思录强赎表，每次同步整表覆盖）
+CREATE TABLE IF NOT EXISTS cb_live (
+    code VARCHAR PRIMARY KEY, name VARCHAR, price DOUBLE, stock_code VARCHAR, stock_name VARCHAR,
+    issue_size DOUBLE, size_left DOUBLE,      -- 亿元
+    conv_start DATE, last_trade DATE, maturity_date DATE,
+    conv_price DOUBLE, trigger_ratio DOUBLE, trigger_price DOUBLE, stock_price DOUBLE,
+    redeem_price DOUBLE, count_text VARCHAR, redeem_status VARCHAR, redeem_clause VARCHAR
+);

@@ -664,6 +664,19 @@ def st_board_view():
         raise HTTPException(400, str(e))
 
 
+# ---------------- 可转债看板 ----------------
+@app.get("/api/cb/board")
+def cb_board_view():
+    """当前全市场可转债筛选 + 选券规则的历史回测。仅 A 股。"""
+    from backend import cb_board
+    if current() == "us":
+        raise HTTPException(400, "可转债看板只适用于 A 股")
+    try:
+        return cb_board.board()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 class StRefreshReq(BaseModel):
     codes: list[str] = Field(min_length=1, max_length=50)
 

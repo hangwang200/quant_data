@@ -43,6 +43,7 @@ def main(argv=None):
     fx = sub.add_parser("finextra")
     fx.add_argument("--date", action="append", help="报告期 YYYY-MM-DD，可多次指定；不指定则补齐全部历史")
     sub.add_parser("saleexp")
+    sub.add_parser("cb")
     sub.add_parser("factors")
     sub.add_parser("stinfo")
     us = sub.add_parser("us")
@@ -72,6 +73,9 @@ def main(argv=None):
     elif a.cmd == "financials":
         periods = [dt.date.fromisoformat(d) for d in a.date] if a.date else None
         pipeline.sync_financials(periods)
+    elif a.cmd == "cb":
+        from backend.etl import cb
+        cb.sync_cb()
     elif a.cmd == "saleexp":
         from backend.etl import fin_extra
         fin_extra.sync_sale_expense()

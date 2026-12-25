@@ -7,6 +7,7 @@ import { FactorSelect, FormulaInput } from '../components/FactorSelect'
 import { api, type Row } from '../lib/api'
 import { useFetch } from '../lib/hooks'
 import { factorLabel, useMeta } from '../lib/meta'
+import { StarButton, useWatch } from '../components/WatchControls'
 import { fmt, pct, shortCode, trendClass } from '../lib/format'
 
 export interface Rule { field: string; min: number | null; max: number | null }
@@ -34,6 +35,7 @@ export default function Screener() {
   const [busy, setBusy] = useState(false)
   const [poolName, setPoolName] = useState('')
   const pools = useFetch<Pool[]>('/api/pools')
+  const watch = useWatch()
 
   const run = async (r = rules, i = inds, x = expr) => {
     setBusy(true); setErr(null)
@@ -53,6 +55,7 @@ export default function Screener() {
   const inExpr = Object.keys(meta?.factors ?? {}).filter(k => new RegExp(`\\b${k}\\b`).test(expr))
   const used = Array.from(new Set(['pe_ttm', 'pb', 'roe_ann', 'dividend_yield', 'vol_60', ...rules.map(r => r.field), ...inExpr]))
   const cols: Col[] = [
+    { key: '_watch', label: '关注', sortable: false, width: 48, render: r => <StarButton on={watch.map.has(r.code)} onClick={() => watch.toggle(r.code, r.name)} /> },
     { key: 'name', label: '股票', render: r => <div><div className="font-medium">{r.name}</div><div className="text-[11px] text-faint">{shortCode(r.code)}</div></div> },
     { key: 'industry', label: '行业', render: r => <span className="text-muted">{r.industry ?? '—'}</span> },
     { key: 'close', label: '收盘价', align: 'right', render: r => fmt(r.close) },

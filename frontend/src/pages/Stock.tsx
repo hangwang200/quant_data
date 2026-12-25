@@ -2,16 +2,19 @@ import { useEffect, useMemo, useState } from 'react'
 import { isUs as marketIsUs, setMarket } from '../lib/market'
 import { BalanceSheet } from '../components/BalanceSheet'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Badge, Card, ErrorBox, Loading, PageHeader, Segmented } from '../components/ui'
+import { Badge, Card, ErrorBox, Loading, PageHeader } from '../components/ui'
+import { ValuationCard, type Band } from '../components/Valuation'
+import { FinCharts } from '../components/FinCharts'
+import { WatchBar } from '../components/WatchControls'
+import { NotesPanel } from '../components/Notes'
 import { TimeRange, windowBounds, type Win } from '../components/TimeRange'
 import { Chart, axisStyle } from '../components/Chart'
 import { StockSearch } from '../components/StockSearch'
 import { useFetch } from '../lib/hooks'
 import { useColors } from '../lib/theme'
-import { fmt, money, pct, shortCode, trendClass } from '../lib/format'
+import { fmt, pct, shortCode, trendClass } from '../lib/format'
 import type { Row } from '../lib/api'
 
-interface Band { dates: string[]; values: number[]; mean: number; std: number; current: number; percentile: number }
 interface Detail { basic: Row; snapshot: Row | null; kline: Row[]; valuation: Partial<Record<'pe_ttm' | 'pb', Band>> }
 
 /** 按时间窗口筛选行（key 为日期字段，last 为数据最后一天） */
@@ -149,94 +152,11 @@ function KChart({ rows }: { rows: Row[] }) {
   )
 }
 
-/** 估值带按窗口重算：均值、标准差、当前值所处分位都只用窗口内数据 */
-function windowBand(band: Band | undefined, win: Win): Band | undefined {
-  if (!band || !band.dates.length) return band
-  const [a, b] = windowBounds(win, band.dates[band.dates.length - 1])
-  const idx = band.dates.map((d, i) => [d.slice(0, 10), i] as const).filter(([d]) => d >= a && d <= b).map(([, i]) => i)
-  if (idx.length < 2) return undefined
-  const values = idx.map(i => band.values[i])
-  const mean = values.reduce((x, y) => x + y, 0) / values.length
-  const std = Math.sqrt(values.reduce((x, y) => x + (y - mean) ** 2, 0) / (values.length - 1))
-  const current = values[values.length - 1]
-  return { dates: idx.map(i => band.dates[i]), values, mean, std, current, percentile: (values.filter(v => v < current).length / values.length) * 100 }
-}
-
-/** 估值带：历史值 + 均值 + ±1σ（对应参考图的"高估/均值/低估"） */
-function BandChart({ band, label }: { band: Band; label: string }) {
-  const c = useColors()
-  const hi = band.mean + band.std, lo = Math.max(band.mean - band.std, 0)
-  const line = (v: number, color: string, name: string) => ({
-    name, type: 'line' as const, data: band.dates.map(() => +v.toFixed(2)), showSymbol: false, lineStyle: { type: 'dashed' as const, width: 1.4, color }, itemStyle: { color },
-  })
-  return (
-    <Chart height={300} option={{
-      xAxis: { type: 'category', data: band.dates, ...axisStyle(c), splitLine: { show: false } },
-      yAxis: { type: 'value', scale: true, ...axisStyle(c) },
-      dataZoom: [{ type: 'inside' }],
-      series: [
-        { name: label, type: 'line', data: band.values, showSymbol: false, lineStyle: { width: 1.6, color: c.accent }, itemStyle: { color: c.accent } },
-        line(hi, c.up, '+1σ 偏高'),
-        line(band.mean, c.warn, '均值'),
-        line(lo, c.down, '-1σ 偏低'),
-      ],
-    }} />
-  )
-}
-
-function FinCharts({ code, win, last }: { code: string; win: Win; last: string }) {
-  const c = useColors()
-  const res = useFetch<Row[]>(`/api/stocks/${code}/financials?limit=60`)
-  if (res.error) return <ErrorBox error={res.error} />
-  if (!res.data) return <Loading />
-  // 窗口按报告期筛选；短窗口时至少保留最近 4 期，避免图表为空
-  const sel = inWin(res.data, 'report_date', win, last)
-  const data = sel.length >= 4 ? sel : res.data.slice(-4)
-  if (!data.length) return <div className="py-10 text-center text-faint">暂无财报数据</div>
-  const x = data.map(r => r.report_date)
-  const yi = (v: number | null) => (v == null ? null : +(v / 1e8).toFixed(2))
-  const latest = data[data.length - 1]
-  return (
-    <div className="grid gap-6 xl:grid-cols-2">
-      <div>
-        <div className="mb-1 flex items-center justify-between">
-          <h3 className="text-[13px] font-semibold">营收与利润（亿元，报告期累计）</h3>
-          <span className="text-[12px] text-faint">最新 {latest.report_date}：营收 {money(latest.revenue)} · 净利 {money(latest.net_profit)}</span>
-        </div>
-        <Chart height={280} option={{
-          xAxis: { type: 'category', data: x, ...axisStyle(c), splitLine: { show: false } },
-          yAxis: [{ type: 'value', ...axisStyle(c) }, { type: 'value', ...axisStyle(c), splitLine: { show: false }, axisLabel: { formatter: '{value}%', color: c.faint, fontSize: 11 } }],
-          series: [
-            { name: '营业总收入', type: 'bar', data: data.map(r => yi(r.revenue)), barMaxWidth: 14, itemStyle: { borderRadius: [3, 3, 0, 0] } },
-            { name: '净利润', type: 'bar', data: data.map(r => yi(r.net_profit)), barMaxWidth: 14, itemStyle: { borderRadius: [3, 3, 0, 0] } },
-            { name: '营收同比', type: 'line', yAxisIndex: 1, data: data.map(r => r.revenue_yoy), symbolSize: 4, lineStyle: { width: 1.4 } },
-          ],
-        }} />
-      </div>
-      <div>
-        <h3 className="mb-1 text-[13px] font-semibold">费用结构（亿元）</h3>
-        <Chart height={280} option={{
-          xAxis: { type: 'category', data: x, ...axisStyle(c), splitLine: { show: false } },
-          yAxis: { type: 'value', ...axisStyle(c) },
-          series: [
-            { name: '营业支出', type: 'bar', stack: 'e', data: data.map(r => yi(r.op_cost)), barMaxWidth: 18 },
-            { name: '销售费用', type: 'bar', stack: 'e', data: data.map(r => yi(r.sell_exp)) },
-            { name: marketIsUs ? '其他营业费用' : '管理费用', type: 'bar', stack: 'e', data: data.map(r => yi(r.admin_exp)) },
-            ...(marketIsUs ? [{ name: '研发费用', type: 'bar' as const, stack: 'e', data: data.map(r => yi(r.rd_exp)) }] : []),
-            { name: '财务费用', type: 'bar', stack: 'e', data: data.map(r => yi(r.fin_exp)) },
-          ],
-        }} />
-      </div>
-    </div>
-  )
-}
-
 export default function Stock() {
   const { code = marketIsUs ? 'AAPL' : 'sh.600519' } = useParams()
   const nav = useNavigate()
   const [win, setWinRaw] = useState<Win>(loadWin)
   const setWin = (w: Win) => { setWinRaw(w); try { localStorage.setItem(WIN_KEY, JSON.stringify(w)) } catch { /* ignore */ } }
-  const [val, setVal] = useState<'pe_ttm' | 'pb'>('pe_ttm')
   // 一次取全部历史，时间窗口在前端截取（切换窗口无需重新请求）
   const { data, error } = useFetch<Detail>(`/api/stocks/${code}?years=0`)
   const last = data?.kline.length ? String(data.kline[data.kline.length - 1].date) : ''
@@ -249,7 +169,6 @@ export default function Stock() {
   if (error) return <><PageHeader eyebrow="Stock" title="个股看板" right={search} /><ErrorBox error={error} /></>
   if (!data) return <Loading />
   const b = data.basic, s = data.snapshot ?? {}
-  const band = windowBand(data.valuation[val], win)
   const [wa, wb] = windowBounds(win, last)
   const winText = win.preset === 'ALL' ? '全部历史' : `${kline[0]?.date ?? wa} ~ ${kline[kline.length - 1]?.date ?? wb}`
 
@@ -268,6 +187,7 @@ export default function Stock() {
             {s.is_st === 1 && <Badge tone="up">ST</Badge>}
           </div>
           <div className="mt-1 text-[12px] text-faint">上市日期 {b.ipo_date} · 数据日期 {s.date ?? '—'}</div>
+          <WatchBar code={b.code} name={b.name} />
         </div>
         <div className="text-right">
           <div className={`num text-[30px] font-bold ${trendClass(s.pct_chg)}`}>{fmt(s.close)}</div>
@@ -287,7 +207,7 @@ export default function Stock() {
       </div>
 
       <div className="sticky top-0 z-10 -mx-1 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface/95 px-4 py-2.5 backdrop-blur">
-        <div className="text-[13px]"><span className="font-semibold">时间窗口</span><span className="num ml-2 text-faint">{winText}</span></div>
+        <div className="text-[13px]"><span className="font-semibold">价格与分红窗口</span><span className="num ml-2 text-faint">{winText}</span></div>
         <TimeRange value={win} onChange={setWin} presets={['1M', '3M', '6M', 'YTD', '1Y', '3Y', '5Y', 'ALL']} />
       </div>
 
@@ -296,42 +216,11 @@ export default function Stock() {
         {kline.length ? <KChart rows={kline} /> : <div className="py-16 text-center text-faint">所选窗口内没有行情数据</div>}
       </Card>
 
-      <div className="mt-4 grid gap-4 xl:grid-cols-[1.6fr_1fr]">
-        <Card title="估值通道" extra={<Segmented value={val} onChange={setVal} options={[{ value: 'pe_ttm', label: 'PE(TTM)' }, { value: 'pb', label: 'PB' }]} />}>
-          {band ? <BandChart band={band} label={val === 'pb' ? 'PB' : 'PE(TTM)'} /> : <div className="py-16 text-center text-faint">窗口内无有效估值数据（亏损、缺少财报或窗口过短）</div>}
-        </Card>
-        <Card title="估值解读">
-          {band ? (
-            <div className="space-y-4">
-              <div>
-                <div className="text-[12px] text-muted">当前 {val === 'pb' ? 'PB' : 'PE'} 处于所选窗口内</div>
-                <div className="num text-[34px] font-bold">{band.percentile.toFixed(0)}<span className="text-[16px] text-muted"> 分位</span></div>
-                <div className="mt-2 h-2 rounded-full bg-gradient-to-r from-down via-warn to-up opacity-80">
-                  <div className="relative h-2" style={{ width: `${band.percentile}%` }}>
-                    <span className="absolute -right-1.5 -top-1 h-4 w-3 rounded-sm border-2 border-surface bg-text" />
-                  </div>
-                </div>
-              </div>
-              <dl className="grid grid-cols-2 gap-3 text-[13px]">
-                <div><dt className="text-muted">当前值</dt><dd className="num font-semibold">{fmt(band.current)}</dd></div>
-                <div><dt className="text-muted">窗口均值</dt><dd className="num font-semibold">{fmt(band.mean)}</dd></div>
-                <div><dt className="text-muted">+1σ（偏高）</dt><dd className="num font-semibold text-up">{fmt(band.mean + band.std)}</dd></div>
-                <div><dt className="text-muted">-1σ（偏低）</dt><dd className="num font-semibold text-down">{fmt(Math.max(0, band.mean - band.std))}</dd></div>
-              </dl>
-              <p className="rounded-lg bg-surface-2 px-3 py-2.5 text-[12px] leading-relaxed text-muted">
-                {band.current > band.mean + band.std ? '当前估值高于窗口均值 1 个标准差，处于偏高区间。'
-                  : band.current < band.mean - band.std ? '当前估值低于窗口均值 1 个标准差，处于偏低区间。'
-                  : '当前估值位于均值 ±1σ 区间内。'}
-                统计区间 {band.dates[0]} ~ {band.dates[band.dates.length - 1]}，估值由 PIT 财报计算，仅供参考。
-              </p>
-            </div>
-          ) : <div className="text-faint">—</div>}
-        </Card>
-      </div>
-
-      <Card className="mt-4" title="财务数据"><FinCharts code={code} win={win} last={last} /></Card>
+      <ValuationCard valuation={data.valuation} />
+      <FinCharts code={code} />
       <Card className="mt-4" title="资产负债结构"><BalanceSheet code={code} /></Card>
       <Card className="mt-4" title="分红记录"><Dividends code={code} win={win} last={last} /></Card>
+      <Card className="mt-4" title="公司笔记"><NotesPanel key={code} code={code} /></Card>
     </>
   )
 }

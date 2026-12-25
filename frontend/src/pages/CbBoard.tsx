@@ -66,9 +66,9 @@ export default function CbBoard() {
     { key: 'count_text', label: '强赎进度', sortable: false, render: r => (
       <span className="text-[12px] text-muted" title={r.count_text ?? ''}>{r.redeem_status || r.count_text?.split(' ')[0] || '—'}</span>) },
     { key: 'risk', label: '风险提示', sortable: false, render: r => (
-      <span className="flex flex-wrap gap-1">{r.risk.map(t => <Badge key={t} tone="up">{t}</Badge>)}{r.note.map(t => <Badge key={t} tone="warn">{t}</Badge>)}</span>) },
+      <span className="flex flex-wrap gap-1">{r.risk.map((t: string) => <Badge key={t} tone="up">{t}</Badge>)}{r.note.map((t: string) => <Badge key={t} tone="warn">{t}</Badge>)}</span>) },
     { key: 'in', label: '命中规则', sortable: false, render: r => (
-      <span className="flex flex-wrap gap-1">{r.in.map(k => <Badge key={k} tone="accent">{labels[k]}</Badge>)}</span>) },
+      <span className="flex flex-wrap gap-1">{r.in.map((k: string) => <Badge key={k} tone="accent">{labels[k]}</Badge>)}</span>) },
   ]
 
   const best = data && [...data.backtest.strategies].filter(s => s.key !== 'all').sort((a, b) => b.ann - a.ann)[0]

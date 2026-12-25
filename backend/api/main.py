@@ -19,12 +19,14 @@ from backend.factors.build import FACTORS
 from backend import screener
 from backend.formula import FormulaError, all_factors
 from backend.market import MarketMiddleware, current, use_market
+from backend.api.user import router as user_router
 
 app = FastAPI(title="Quant Factor Lab")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
 app.add_middleware(MarketMiddleware)
+app.include_router(user_router)
 
 
 def _benchmarks() -> dict:

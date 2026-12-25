@@ -3,7 +3,11 @@ import type { EChartsOption } from 'echarts'
 import { useColors } from '../lib/theme'
 
 /** ECharts 封装：注入统一的字体、坐标轴、提示框样式（随主题切换） */
-export function Chart({ option, height = 320 }: { option: EChartsOption; height?: number }) {
+export function Chart({ option, height = 320, onEvents }: {
+  option: EChartsOption; height?: number
+  /** 须用 useMemo 固定引用，否则每次渲染都会重建图表 */
+  onEvents?: Record<string, (p: any) => void>
+}) {
   const c = useColors()
   const base: EChartsOption = {
     backgroundColor: 'transparent',
@@ -22,7 +26,7 @@ export function Chart({ option, height = 320 }: { option: EChartsOption; height?
     const o = option[k]
     if (o && !Array.isArray(o) && typeof o === 'object') merged[k] = { ...(base[k] as object), ...(o as object) } as never
   }
-  return <ReactECharts key={c.mode} option={merged} style={{ height }} notMerge lazyUpdate />
+  return <ReactECharts key={c.mode} option={merged} style={{ height }} onEvents={onEvents} notMerge lazyUpdate />
 }
 
 export function axisStyle(c: ReturnType<typeof useColors>) {

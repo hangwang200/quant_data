@@ -15,10 +15,14 @@ import Formulas from './pages/Formulas'
 import DataAdmin from './pages/DataAdmin'
 import StBoard from './pages/StBoard'
 import CbBoard from './pages/CbBoard'
+import Watch from './pages/Watch'
+import Notes from './pages/Notes'
 
 const NAV = [
   { to: '/', label: '市场总览', icon: 'M3 13h4v8H3zM10 8h4v13h-4zM17 3h4v18h-4z' },
   { to: '/stock', label: '个股看板', icon: 'M3 17l5-6 4 4 9-11M14 4h7v7' },
+  { to: '/watch', label: '关注看板', icon: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z' },
+  { to: '/notes', label: '公司笔记', icon: 'M5 3h10l4 4v14H5zM8 9h8M8 13h8M8 17h5' },
   { to: '/compare', label: '公司对比', icon: 'M4 6h7v12H4zM13 10h7v8h-7z' },
   { to: '/screener', label: '选股器', icon: 'M3 5h18l-7 8v6l-4 2v-8z' },
   { to: '/analysis', label: '因子分析', icon: 'M4 20h16M6 16v-4M10 16V8M14 16v-6M18 16V4' },
@@ -129,6 +133,8 @@ function Shell() {
             <Route path="/" element={<Overview />} />
             <Route path="/stock" element={<Stock />} />
             <Route path="/stock/:code" element={<Stock />} />
+            <Route path="/watch" element={<Watch />} />
+            <Route path="/notes" element={<Notes />} />
             <Route path="/compare" element={<Compare />} />
             <Route path="/screener" element={<Screener />} />
             <Route path="/backtest" element={<Backtest />} />

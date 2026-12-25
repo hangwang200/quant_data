@@ -104,6 +104,15 @@ Windows 下 DuckDB 打开文件时会加独占锁，否则上传会报 `Permissi
 - 分拆（如 eBay 分拆 PayPal）未做复权；数据源漏记的拆股在 `backend/etl/us.py` 中手工修正。
 - 基准为价格指数（不含股息）。
 
+## 关注看板与公司笔记
+
+A 股、美股各自显示，数据都存在 `data/user.db`（SQLite，不进 Git）。它与行情库分开，重建或下载行情库不会影响它；
+**`hf_data.py` 不会上传这个文件，换机器时需自行复制。**
+
+- **关注**：在个股看板、选股器或关注看板里添加，可自定义标签。
+- **四象限**：横轴估值（便宜 / 贵），纵轴生意模式（坏 / 好），以 50 分为界。两个分数先自动计算，可手动覆盖；口径见 `backend/watch_board.py` 顶部说明。
+- **笔记**：自动记录创建和修改时间；「公司笔记」页按关键字（正文、公司名、代码、标签）和日期查找。
+
 ## 目录
 
 ```
@@ -114,11 +123,12 @@ backend/
   analysis.py   因子分析（IC/IR、分层、相关性、看板）
   formula.py    公式因子（安全表达式解析与截面求值）
   screener.py   选股规则
-  api/main.py   FastAPI
+  user_store.py 关注列表与笔记的存取（data/user.db）；watch_board.py 四象限打分与笔记检索
+  api/main.py   FastAPI；api/user.py 关注与笔记接口
   cli.py        命令行
 scripts/
   hf_data.py    数据库快照与 Hugging Face 同步（upload / download）
-data/           quant.duckdb（不进 Git）
+data/           quant.duckdb、us.duckdb、user.db（均不进 Git）
 frontend/       React + Vite + Tailwind + ECharts
 tests/          合成数据测试
 ```

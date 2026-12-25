@@ -46,7 +46,7 @@ function Icon({ d }: { d: string }) {
 }
 
 function MarketSwitch() {
-  return <Segmented value={market} onChange={m => setMarket(m)} options={[{ value: 'cn', label: 'A 股' }, { value: 'us', label: '美股纳指100' }]} />
+  return <Segmented value={market} onChange={m => setMarket(m)} options={[{ value: 'cn', label: 'A 股' }, { value: 'us', label: '美股' }]} />
 }
 
 function Sidebar() {
@@ -124,7 +124,7 @@ function Shell() {
           {meta && !meta.ready && <div className="mb-4"><ErrorBox error={`数据尚未就绪，请先运行：python -m backend.cli ${isUs ? 'us' : 'etl'}`} /></div>}
           {isUs && (
             <div className="mb-4 rounded-xl border border-line bg-surface-2 px-4 py-2.5 text-[12px] leading-relaxed text-muted">
-              美股纳斯达克100：金额为美元（非美国公司财报按汇率折算）；财报按自然年累计（财季归到最近的季末）。
+              美股（标普500 + 纳斯达克100）：金额为美元（非美国公司财报按汇率折算）；财报按自然年累计（财季归到最近的季末）。
               部分退市公司缺行情或财报，估值、质量类回测结果偏乐观；基准为价格指数，不含股息。
             </div>
           )}

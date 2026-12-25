@@ -9,7 +9,7 @@ python -m backend.cli st                  # 历史 ST 状态（baostock，较慢
 python -m backend.cli stinfo              # ST 看板：当前 ST 股的扣非、审计意见、公告标题
 python -m backend.cli dividends           # 分红送配（全部历史报告期）
 python -m backend.cli members             # 沪深300/中证500 历史成分股（每月末快照）
-python -m backend.cli us                  # 纳斯达克100：成分股 + 行情 + 财报 + 因子（写入 data/us.duckdb）
+python -m backend.cli us                  # 美股标普500+纳斯达克100：成分股 + 行情 + 财报 + 因子（写入 data/us.duckdb）
 """
 import argparse
 import datetime as dt
@@ -48,6 +48,8 @@ def main(argv=None):
     sub.add_parser("stinfo")
     us = sub.add_parser("us")
     us.add_argument("--skip-financials", action="store_true")
+    us.add_argument("--codes", help="只重新请求这些代码，逗号分隔")
+    us.add_argument("--full", action="store_true", help="全部重新请求，不跳过已取过的公司")
     a = p.parse_args(argv)
 
     from backend.etl import pipeline
@@ -84,7 +86,8 @@ def main(argv=None):
         fin_extra.sync_fin_extra([dt.date.fromisoformat(d) for d in a.date] if a.date else None)
     elif a.cmd == "us":
         from backend.etl.us import sync_us
-        sync_us(skip_financials=a.skip_financials)
+        sync_us(skip_financials=a.skip_financials, full=a.full,
+                only=a.codes.split(",") if a.codes else None)
     elif a.cmd == "stinfo":
         from backend.etl.st_info import sync_st_info
         sync_st_info()

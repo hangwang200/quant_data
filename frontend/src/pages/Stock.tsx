@@ -182,7 +182,7 @@ export default function Stock() {
             <h2 className="text-[24px] font-bold">{b.name}</h2>
             <span className="num text-muted">{shortCode(b.code)}</span>
             {b.industry && <Badge tone="accent">{b.industry}</Badge>}
-            {b.universe_src && <Badge>{isUs ? '纳斯达克100（含历史成分）' : b.universe_src === 'hs300' ? '沪深300' : '中证500'}</Badge>}
+            {b.universe_src && <Badge>{isUs ? `${b.universe_src.replace('spx', '标普500').replace('ndx', '纳斯达克100').replace('+', ' · ')}${b.in_universe ? '' : '（历史成分）'}` : b.universe_src === 'hs300' ? '沪深300' : '中证500'}</Badge>}
             {b.status === 0 && <Badge tone="warn">已退市 {b.out_date}</Badge>}
             {s.is_st === 1 && <Badge tone="up">ST</Badge>}
           </div>

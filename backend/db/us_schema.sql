@@ -53,4 +53,10 @@ CREATE TABLE IF NOT EXISTS us_conv (
     PRIMARY KEY (code, report_date)
 );
 
+-- 已请求过财报的公司，用于增量更新（东方财富没有数据的退市公司也记，避免每次重试）
+CREATE TABLE IF NOT EXISTS us_fin_check (
+    code    VARCHAR PRIMARY KEY,
+    checked DATE
+);
+
 ALTER TABLE financial_report ADD COLUMN IF NOT EXISTS rd_exp DOUBLE;  -- 研发费用

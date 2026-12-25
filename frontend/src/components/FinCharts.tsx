@@ -60,6 +60,8 @@ export function FinCharts({ code }: { code: string }) {
         </div>
         <div>
           <h3 className="mb-1 text-[13px] font-semibold">费用结构（{unit}，年初至报告期末累计）</h3>
+          {!data.some(r => [r.op_cost, r.sell_exp, r.admin_exp, r.rd_exp, r.fin_exp].some(v => v != null))
+            ? <div className="py-24 text-center text-faint">没有这些费用科目的数据（银行、保险等公司的利润表结构不同）</div> : (
           <Chart height={280} option={{
             xAxis: { type: 'category', data: x, ...axisStyle(c), splitLine: { show: false } },
             yAxis: { type: 'value', ...axisStyle(c) },
@@ -71,6 +73,7 @@ export function FinCharts({ code }: { code: string }) {
               { name: '财务费用', type: 'bar', stack: 'e', data: data.map(r => yi(r.fin_exp)) },
             ],
           }} />
+          )}
         </div>
       </div>
     )

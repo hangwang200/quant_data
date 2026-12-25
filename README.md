@@ -34,7 +34,7 @@ cd frontend && npm install && npm run dev      # 打开 http://localhost:5173
 | `python -m backend.cli st` / `shares` / `members` / `dividends` | 历史 ST / 退市股流通股本 / 历史成分股 / 分红送配 |
 | `python -m backend.cli financials --date 2024-12-31` | 下载指定报告期财报（可多次 `--date`） |
 | `python -m backend.cli factors` | 仅重建因子表和情绪指数 |
-| `python -m backend.cli us` | 美股纳斯达克100：历史成分股、行情、财报、因子，写入 `data/us.duckdb`（约 10 分钟） |
+| `python -m backend.cli us` | 美股（标普500 + 纳斯达克100）：历史成分股、行情、财报、因子，写入 `data/us.duckdb`（首次约 25 分钟；`--codes V,MA` 只重取指定代码，`--full` 全部重取） |
 | `python -m pytest tests` | 运行测试（使用临时数据库，不影响本地数据） |
 
 ## 数据源
@@ -92,13 +92,16 @@ Windows 下 DuckDB 打开文件时会加独占锁，否则上传会报 `Permissi
 - 分红数据按报告期归属年度；个别"一年多次分红 + 送转"的情况每股口径可能有偏差。
 - 东方财富利润表不含研发费用；ROE 为报告期累计值按季度年化。
 
-## 美股（纳斯达克100）
+## 美股（标普500 + 纳斯达克100）
 
-侧栏切换「A 股 / 美股纳指100」，各页面共用。前端用请求头 `X-Market: us` 让后端改读 `data/us.duckdb`。
+侧栏切换「A 股 / 美股」，各页面共用。前端用请求头 `X-Market: us` 让后端改读 `data/us.duckdb`。
 
-- 成分股变动来自 [jmccarrell/n100tickers](https://github.com/jmccarrell/n100tickers)，行情来自新浪，财报与行业来自东方财富。
+- 成分股变动来自 [fja05680/sp500](https://github.com/fja05680/sp500) 和 [jmccarrell/n100tickers](https://github.com/jmccarrell/n100tickers)，行情来自新浪，财报与行业来自东方财富。
+- 股票池可选两个指数合并、标普500、纳斯达克100 或当前成分；基准可选标普500、纳斯达克100。Beta 和市场情绪以标普500 为准。
+- 公司改代码前后的行情按改名日期拼接（如 FB → META）；少数旧代码在新浪已取不到，这些公司只有改名后的行情（如 BKNG、RTX、SPGI）。
+- 银行、保险没有毛利率；东方财富把部分地产、资管公司归在保险类报表里，同样没有毛利率。
 - 财季归到最近的自然季末，流量科目按自然年累计；EPS 为当前股本口径。
-- 部分退市公司取不到行情或财报（2015 年成分股约 87% 有行情、46% 有 PE），存在幸存者偏差。
+- 部分退市公司取不到行情或财报（标普500：2015 年成分股约 89% 有行情、68% 有 PB，2020 年 98% / 81%，当前 100% / 93%），存在幸存者偏差。
 - 市值 = 股价 × (净利润 / 摊薄 EPS)，为估算值；非美元报告的公司（人民币、欧元、卢布）按外管局中间价折成美元：流量科目用期间均值，时点科目用期末值；同比、ROE 等比率按报告币种计算。PDD、JD、NTES、BIDU、TCOM 的每股数据按 ADS 比例换算。
 - 指标分层只有「利润收入增速差」可算，其余四项缺其他应付款、应交税费等科目。
 - 分拆（如 eBay 分拆 PayPal）未做复权；数据源漏记的拆股在 `backend/etl/us.py` 中手工修正。

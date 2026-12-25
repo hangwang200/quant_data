@@ -61,7 +61,7 @@ fin AS (                -- 每个可用日保留当时已知的最新报告期
     QUALIFY row_number() OVER (PARTITION BY code, effective_date ORDER BY report_date DESC) = 1
 ),
 mkt AS (
-    SELECT date, close / lag(close) OVER (ORDER BY date) - 1 AS mret FROM index_daily WHERE code = 'us.NDX'
+    SELECT date, close / lag(close) OVER (ORDER BY date) - 1 AS mret FROM index_daily WHERE code = 'us.SPX'
 ),
 px AS (
     SELECT adj.*, m.mret, adj.volume / sf AS vol_cur, open * sf * close_hfq / adj.s AS open_hfq,
@@ -128,7 +128,7 @@ ORDER BY t.date, t.code
 
 
 def _members_only(sql: str) -> str:
-    """市场指标只统计当月的指数成分股。"""
+    """市场指标只统计当月的指数成分股（标普500 与纳斯达克100 的并集）。"""
     return sql.replace("FROM factor_daily", "FROM member_daily")
 
 
@@ -138,14 +138,17 @@ def build_us():
         con.execute(US_FACTOR_SQL)
         n = con.execute("SELECT count(*) FROM factor_daily").fetchone()[0]
         con.execute("""CREATE OR REPLACE TEMP TABLE member_daily AS
-            SELECT f.* FROM factor_daily f JOIN index_member m
-            ON m.index_code = 'ndx' AND m.code = f.code AND date_trunc('month', m.date) = date_trunc('month', f.date)""")
+            SELECT f.* FROM factor_daily f
+            JOIN (SELECT DISTINCT code, date_trunc('month', date) AS mon FROM index_member) m
+            ON m.code = f.code AND m.mon = date_trunc('month', f.date)""")
         breadth = con.execute(_members_only(BREADTH_SQL)).df()
         conc = con.execute(_members_only(CONCENTRATION_SQL)).df()
-        index = con.execute("SELECT date, close FROM index_daily WHERE code = 'us.NDX' ORDER BY date").df()
+        index, ndx = (con.execute("SELECT date, close FROM index_daily WHERE code = ? ORDER BY date", [c]).df()
+                      for c in ("us.SPX", "us.NDX"))
         if len(breadth):
             sent = compute_sentiment(breadth.merge(conc, on="date", how="left"), index)
-            sent = sent.merge(index.rename(columns={"close": "ndx"}), on="date", how="left")
+            for name, x in (("spx", index), ("ndx", ndx)):
+                sent = sent.merge(x.rename(columns={"close": name}), on="date", how="left")
         else:  # 尚无成分股记录
             con.execute("CREATE OR REPLACE TABLE market_sentiment (date DATE, score DOUBLE, amt_top5 DOUBLE, "
                         "above_ma20 DOUBLE, breadth DOUBLE, amount_yi DOUBLE)")

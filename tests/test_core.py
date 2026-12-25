@@ -95,3 +95,24 @@ def test_limit_up_blocks_buy(synth_db):
     assert r["metrics"]["total_return"] == pytest.approx(0, abs=1e-9)
     assert r["holdings"]["stocks"] == []
     U.clear_cache()
+
+
+def test_read_waits_for_concurrent_write(synth_db):
+    """同一进程里一个线程在写时，另一个线程的只读连接应等待而不是报错。"""
+    import threading
+    import time
+
+    from backend.db.conn import connect, query_df
+
+    opened = threading.Event()
+
+    def write():
+        with connect(read_only=False):
+            opened.set()
+            time.sleep(0.8)
+
+    t = threading.Thread(target=write)
+    t.start()
+    opened.wait()
+    assert query_df("SELECT 1 AS x").x[0] == 1
+    t.join()

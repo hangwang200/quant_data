@@ -35,8 +35,8 @@ const TEMPLATES: { name: string; factors: FactorIn[] }[] = [
   { name: '反转+低换手', factors: [{ name: 'mom_5', weight: 1, direction: 'low' }, { name: 'turnover_20', weight: 1, direction: 'low' }] },
 ]
 
-const BENCH_NAME = isUs ? '纳斯达克100' : '沪深300'
-const UNIV_SHORT: Record<string, string> = { all: isUs ? '纳指100' : '全A', hs800: '300+500', hs300: '300', zz500: '500', core: isUs ? '当前成分' : '当前800' }
+const BENCH_NAME = isUs ? '标普500' : '沪深300'
+const UNIV_SHORT: Record<string, string> = { all: isUs ? '标普+纳指' : '全A', spx: '标普500', ndx: '纳指100', hs800: '300+500', hs300: '300', zz500: '500', core: isUs ? '当前成分' : '当前800' }
 
 interface CompareItem { run_id: string; name: string; params: Row; metrics: Record<string, any>; series: Result['series']; yearly: Result['yearly'] }
 
@@ -235,7 +235,7 @@ export default function Backtest() {
   const [selected, setSelected] = useState<string[]>([])
   const [cmp, setCmp] = useState<CompareItem[] | null>(null)
   const [start, setStart] = useState('2015-01-01')
-  const [bench, setBench] = useState(isUs ? 'us.NDX' : 'sh.000300')
+  const [bench, setBench] = useState(isUs ? 'us.SPX' : 'sh.000300')
   const [slip, setSlip] = useState(0.1)
   const [res, setRes] = useState<Result | null>(null)
   const [err, setErr] = useState<string | null>(null)

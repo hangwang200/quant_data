@@ -30,17 +30,18 @@ app.include_router(user_router)
 
 
 def _benchmarks() -> dict:
-    return {"us.NDX": "纳斯达克100"} if current() == "us" else BENCHMARKS
+    return {"us.SPX": "标普500", "us.NDX": "纳斯达克100"} if current() == "us" else BENCHMARKS
 
 
 def _market_indicators() -> dict:
-    """内置市场指标；美股用纳斯达克100替换两个 A 股指数。"""
+    """内置市场指标；美股用标普500、纳斯达克100替换两个 A 股指数。"""
     from backend.factors.build import MARKET_INDICATORS
     if current() != "us":
         return MARKET_INDICATORS
     out = {k: v for k, v in MARKET_INDICATORS.items() if k not in ("hs300", "zz500")}
-    out["momentum"] = out["momentum"] | {"label": "纳斯达克100动量分位"}
+    out["momentum"] = out["momentum"] | {"label": "标普500动量分位"}
     out["amount_yi"] = out["amount_yi"] | {"label": "成分股成交额", "unit": "亿美元"}
+    out["spx"] = {"label": "标普500", "unit": "点", "group": "指数"}
     out["ndx"] = {"label": "纳斯达克100", "unit": "点", "group": "指数"}
     return out
 
@@ -231,7 +232,7 @@ def delete_market_formula(name: str):
 # ---------------- 个股 ----------------
 @app.get("/api/stocks/search")
 def search(q: str = "", limit: int = 20, us: bool = False):
-    """us=true：A 股模式下同时搜索纳斯达克100（个股看板用）。美股模式下只搜美股。"""
+    """us=true：A 股模式下同时搜索美股（个股看板用）。美股模式下只搜美股。"""
     us = us and current() == "cn"
     df = query_df("""SELECT code, name, industry, status FROM stock_basic
                      WHERE (code ILIKE ? OR name ILIKE ?)
@@ -484,8 +485,9 @@ def _backtest_params(req: BacktestReq):
     from backend.backtest.engine import BacktestParams, FactorSpec
 
     rules, industries, expr = _pool_filters(req.pool_id, [r.model_dump() for r in req.rules], req.industries, req.expr)
-    if current() == "us":  # 美股只有一个基准，默认不计佣金
-        req = req.model_copy(update={"benchmark": "us.NDX", "commission": 0.0})
+    if current() == "us":  # 默认不计佣金
+        bench = req.benchmark if req.benchmark in _benchmarks() else "us.SPX"
+        req = req.model_copy(update={"benchmark": bench, "commission": 0.0})
     return BacktestParams(
         factors=[FactorSpec(f.name, f.weight, f.direction) for f in req.factors],
         start=req.start, end=req.end, freq=req.freq, top_n=req.top_n, rules=rules, industries=industries,
@@ -913,7 +915,7 @@ ETL_TASKS = {
     "st": (["st"], "历史 ST 状态（较慢，约 30–40 分钟）"),
     "shares": (["shares"], "退市股流通股本回填（baostock）"),
     "factors": (["factors"], "重建因子表与情绪指数"),
-    "us": (["us"], "美股纳斯达克100：成分股 + 行情 + 财报 + 因子（约 10 分钟）"),
+    "us": (["us"], "美股（标普500 + 纳斯达克100）：成分股 + 行情 + 财报 + 因子"),
 }
 _procs: dict = {}
 

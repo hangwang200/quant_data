@@ -69,7 +69,7 @@ export default function Financials() {
 
   return (
     <>
-      <PageHeader eyebrow="Financial Reports" title="财报数据" desc={isUs ? '纳斯达克100 公司财报（东方财富），按自然年累计；数据在「数据管理」中更新' : '按报告期下载全市场财报（东方财富 业绩报表 + 利润表），提取营收、利润、费用等关键字段'}
+      <PageHeader eyebrow="Financial Reports" title="财报数据" desc={isUs ? '标普500、纳斯达克100 公司财报（东方财富），按自然年累计；数据在「数据管理」中更新' : '按报告期下载全市场财报（东方财富 业绩报表 + 利润表），提取营收、利润、费用等关键字段'}
         right={!isUs &&
           <div className="flex items-center gap-2">
             <input className="field num" type="date" value={dl} onChange={e => setDl(e.target.value)} title="报告期，如 2024-12-31" />

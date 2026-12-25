@@ -1,6 +1,9 @@
+import { isUs } from '../lib/market'
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Button, Card, ErrorBox, Loading, PageHeader, Stat } from '../components/ui'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Button, Card, ErrorBox, Loading, PageHeader, Segmented, Stat } from '../components/ui'
+import { DecilePanel } from '../components/DecilePanel'
+import { LiquidityPanel } from '../components/LiquidityPanel'
 import { DataTable, type Col } from '../components/DataTable'
 import { api, type Row } from '../lib/api'
 import { useFetch } from '../lib/hooks'
@@ -14,6 +17,8 @@ export default function Financials() {
   const [universe, setUniverse] = useState(true)
   const [dl, setDl] = useState('')
   const [dlMsg, setDlMsg] = useState<string | null>(null)
+  const [sp] = useSearchParams()
+  const [tab, setTab] = useState<'list' | 'decile' | 'liquidity'>(sp.get('tab') === 'decile' ? 'decile' : sp.get('tab') === 'liquidity' ? 'liquidity' : 'list')
 
   useEffect(() => { if (!period && periods.data?.length) setPeriod(periods.data[0].report_date) }, [periods.data, period])
   const list = useFetch<{ rows: Row[] }>(period ? `/api/financials?report_date=${period}&universe_only=${universe}&limit=6000` : null)
@@ -64,8 +69,8 @@ export default function Financials() {
 
   return (
     <>
-      <PageHeader eyebrow="Financial Reports" title="财报数据" desc="按报告期下载全市场财报（东方财富 业绩报表 + 利润表），提取营收、利润、费用等关键字段"
-        right={
+      <PageHeader eyebrow="Financial Reports" title="财报数据" desc={isUs ? '纳斯达克100 公司财报（东方财富），按自然年累计；数据在「数据管理」中更新' : '按报告期下载全市场财报（东方财富 业绩报表 + 利润表），提取营收、利润、费用等关键字段'}
+        right={!isUs &&
           <div className="flex items-center gap-2">
             <input className="field num" type="date" value={dl} onChange={e => setDl(e.target.value)} title="报告期，如 2024-12-31" />
             <Button onClick={download} disabled={!dl}>下载报告期</Button>
@@ -73,6 +78,8 @@ export default function Financials() {
         } />
       {dlMsg && <div className="mb-4 rounded-xl border border-line bg-surface px-4 py-3 text-[13px] text-muted">{dlMsg}</div>}
       {periods.error && <ErrorBox error={periods.error} />}
+      <div className="mb-4"><Segmented value={tab} onChange={setTab} options={[{ value: 'list', label: '财报明细' }, { value: 'decile', label: '指标分层' }, { value: 'liquidity', label: '流动性' }]} /></div>
+      {tab === 'decile' ? <DecilePanel /> : tab === 'liquidity' ? <LiquidityPanel /> : <>
 
       <div className="mb-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="公司数" value={rows.length.toLocaleString()} sub={period ? `报告期 ${period}` : ''} />
@@ -95,6 +102,7 @@ export default function Financials() {
         {list.error && <ErrorBox error={list.error} />}
         {!list.data ? <Loading /> : <DataTable cols={cols} rows={rows} initialSort={{ key: 'revenue', desc: true }} onRowClick={r => nav(`/stock/${r.code}`)} />}
       </Card>
+      </>}
     </>
   )
 }

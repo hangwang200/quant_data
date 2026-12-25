@@ -26,6 +26,7 @@ import time
 import numpy as np
 import pandas as pd
 
+from backend import market
 from backend.factors.build import FACTORS
 
 # 除因子外，公式中还可以引用的行情字段；mkt_ 开头为市场级字段（当日所有股票相同，用于择时）
@@ -55,12 +56,13 @@ class FormulaError(ValueError):
 
 
 # ---------------- 自定义因子注册表 ----------------
-_cache: dict = {"t": 0.0, "rows": {}}
+_cache: dict = {"t": 0.0, "rows": {}, "market": None}
 
 
 def custom_factors(refresh: bool = False) -> dict[str, dict]:
     """数据库中的公式因子（缓存 5 秒，写入后调用 invalidate）。"""
-    if refresh or time.time() - _cache["t"] > 5:
+    if refresh or _cache["market"] != market.current() or time.time() - _cache["t"] > 5:
+        _cache["market"] = market.current()
         from backend.db.conn import query_df
         try:
             df = query_df("SELECT name, label, expr, better FROM custom_factor ORDER BY created_at")

@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { api, type Row } from '../lib/api'
 import { shortCode } from '../lib/format'
 
-export function StockSearch({ onSelect, placeholder = '搜索代码或名称…', className = 'w-64' }: {
-  onSelect: (r: Row) => void; placeholder?: string; className?: string
+export function StockSearch({ onSelect, placeholder = '搜索代码或名称…', className = 'w-64', us = false }: {
+  onSelect: (r: Row) => void; placeholder?: string; className?: string; us?: boolean
 }) {
   const [q, setQ] = useState('')
   const [items, setItems] = useState<Row[]>([])
@@ -14,10 +14,10 @@ export function StockSearch({ onSelect, placeholder = '搜索代码或名称…'
   useEffect(() => {
     if (!q.trim()) { setItems([]); return }
     const t = setTimeout(() => {
-      api.get<Row[]>(`/api/stocks/search?q=${encodeURIComponent(q.trim())}&limit=12`).then(r => { setItems(r); setHi(0) }).catch(() => {})
+      api.get<Row[]>(`/api/stocks/search?q=${encodeURIComponent(q.trim())}&limit=12${us ? '&us=true' : ''}`).then(r => { setItems(r); setHi(0) }).catch(() => {})
     }, 150)
     return () => clearTimeout(t)
-  }, [q])
+  }, [q, us])
 
   useEffect(() => {
     const h = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }

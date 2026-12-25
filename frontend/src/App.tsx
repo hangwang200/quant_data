@@ -2,7 +2,8 @@ import { Component, type ReactNode } from 'react'
 import { HashRouter, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { ThemeProvider, useTheme } from './lib/theme'
 import { MetaProvider, useMeta } from './lib/meta'
-import { cx, ErrorBox } from './components/ui'
+import { cx, ErrorBox, Segmented } from './components/ui'
+import { isUs, market, setMarket } from './lib/market'
 import Overview from './pages/Overview'
 import Stock from './pages/Stock'
 import Compare from './pages/Compare'
@@ -12,6 +13,8 @@ import Financials from './pages/Financials'
 import Analysis from './pages/Analysis'
 import Formulas from './pages/Formulas'
 import DataAdmin from './pages/DataAdmin'
+import StBoard from './pages/StBoard'
+import CbBoard from './pages/CbBoard'
 
 const NAV = [
   { to: '/', label: '市场总览', icon: 'M3 13h4v8H3zM10 8h4v13h-4zM17 3h4v18h-4z' },
@@ -22,8 +25,13 @@ const NAV = [
   { to: '/formulas', label: '公式因子', icon: 'M5 4h6M8 4v16M5 20h6M14 8l6 8M20 8l-6 8' },
   { to: '/backtest', label: '因子回测', icon: 'M4 19V5M4 19h16M8 15l4-4 3 3 5-6' },
   { to: '/financials', label: '财报数据', icon: 'M6 3h9l4 4v14H6zM9 12h7M9 16h7M9 8h3' },
+  { to: '/cb', label: '可转债', icon: 'M4 18h16M6 18V9l6-5 6 5v9M10 18v-5h4v5' },
+  { to: '/st', label: 'ST 看板', icon: 'M12 3l10 18H2zM12 10v5M12 18v.5' },
   { to: '/data', label: '数据管理', icon: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3' },
 ]
+
+/** 美股没有 ST 制度 */
+const nav = NAV.filter(n => !(isUs && (n.to === '/st' || n.to === '/cb')))
 
 function Icon({ d }: { d: string }) {
   return (
@@ -31,6 +39,10 @@ function Icon({ d }: { d: string }) {
       <path d={d} />
     </svg>
   )
+}
+
+function MarketSwitch() {
+  return <Segmented value={market} onChange={m => setMarket(m)} options={[{ value: 'cn', label: 'A 股' }, { value: 'us', label: '美股纳指100' }]} />
 }
 
 function Sidebar() {
@@ -42,12 +54,13 @@ function Sidebar() {
         <img src="/favicon.svg" className="h-8 w-8" alt="" />
         <div>
           <div className="text-[15px] font-bold tracking-tight">Factor Lab</div>
-          <div className="text-[11px] text-faint">A 股因子实验室</div>
+          <div className="text-[11px] text-faint">{isUs ? '美股因子实验室' : 'A 股因子实验室'}</div>
         </div>
       </div>
+      <div className="mb-5 px-2"><MarketSwitch /></div>
       <div className="eyebrow mb-2 px-2">工作台</div>
       <nav className="flex flex-col gap-0.5">
-        {NAV.map(n => (
+        {nav.map(n => (
           <NavLink key={n.to} to={n.to} end={n.to === '/'}
             className={({ isActive }) => cx('flex items-center gap-2.5 rounded-lg px-3 py-2 text-[14px] transition',
               isActive ? 'bg-accent-soft font-semibold text-accent-text' : 'text-muted hover:bg-surface-2 hover:text-text')}>
@@ -74,7 +87,8 @@ function Sidebar() {
 function MobileNav() {
   return (
     <nav className="sticky top-0 z-40 flex gap-1 overflow-x-auto border-b border-line bg-surface px-3 py-2 lg:hidden">
-      {NAV.map(n => (
+      <div className="shrink-0"><MarketSwitch /></div>
+      {nav.map(n => (
         <NavLink key={n.to} to={n.to} end={n.to === '/'}
           className={({ isActive }) => cx('shrink-0 rounded-md px-3 py-1.5 text-[13px]', isActive ? 'bg-accent-soft text-accent-text' : 'text-muted')}>
           {n.label}
@@ -103,7 +117,13 @@ function Shell() {
         <MobileNav />
         <div className="mx-auto max-w-[1360px] px-4 py-7 sm:px-8">
           {error && <div className="mb-4"><ErrorBox error={`无法连接后端：${error}`} /></div>}
-          {meta && !meta.ready && <div className="mb-4"><ErrorBox error="数据尚未就绪，请先运行：python -m backend.cli etl" /></div>}
+          {meta && !meta.ready && <div className="mb-4"><ErrorBox error={`数据尚未就绪，请先运行：python -m backend.cli ${isUs ? 'us' : 'etl'}`} /></div>}
+          {isUs && (
+            <div className="mb-4 rounded-xl border border-line bg-surface-2 px-4 py-2.5 text-[12px] leading-relaxed text-muted">
+              美股纳斯达克100：金额为美元（非美国公司财报按汇率折算）；财报按自然年累计（财季归到最近的季末）。
+              部分退市公司缺行情或财报，估值、质量类回测结果偏乐观；基准为价格指数，不含股息。
+            </div>
+          )}
           <PageBoundary key={loc.pathname}>
           <Routes>
             <Route path="/" element={<Overview />} />
@@ -115,6 +135,8 @@ function Shell() {
             <Route path="/financials" element={<Financials />} />
             <Route path="/analysis" element={<Analysis />} />
             <Route path="/formulas" element={<Formulas />} />
+            <Route path="/st" element={<StBoard />} />
+            <Route path="/cb" element={<CbBoard />} />
             <Route path="/data" element={<DataAdmin />} />
           </Routes>
           </PageBoundary>

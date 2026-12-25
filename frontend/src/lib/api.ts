@@ -1,3 +1,5 @@
+import { market } from './market'
+
 export type Row = Record<string, any>
 
 export interface FactorMeta { label: string; group: string; unit: string; better: 'high' | 'low'; expr?: string }
@@ -18,7 +20,7 @@ export interface Meta {
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: { 'X-Market': market, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   })
   if (!res.ok) {

@@ -4,6 +4,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from backend.backtest.risk import risk_report
+
 TRADING_DAYS = 252
 
 
@@ -60,6 +62,11 @@ def summarize(nav: pd.Series, bench: pd.Series, turnovers: list[float]) -> dict:
         "start": str(nav.index[0].date()),
         "end": str(nav.index[-1].date()),
     }
+    risk = risk_report(nav, bench)
+    s = risk["strategy"]
+    daily95 = next(t for t in s["tail"] if t["period"] == "单日" and t["level"] == 0.95)
+    metrics |= {"downside_vol": s["downside_vol"], "sortino": s["sortino"],
+                "var_95": daily95["var"], "cvar_95": daily95["cvar"]}
     metrics = {k: (_clean(v) if not isinstance(v, str) else v) for k, v in metrics.items()}
 
     # 降采样到周频以减小传输量（10 年约 520 点）
@@ -77,4 +84,5 @@ def summarize(nav: pd.Series, bench: pd.Series, turnovers: list[float]) -> dict:
         },
         "monthly": monthly,
         "yearly": yearly,
+        "risk": risk,
     }

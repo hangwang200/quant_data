@@ -111,7 +111,8 @@ def _factor_panel(p_like, names, sig, directions=None, with_neutral=True) -> dic
     return out
 
 
-def analyze_factor(p: AnalysisParams) -> dict:
+def analyze_factor(p: AnalysisParams, keep: dict | None = None) -> dict:
+    """keep 非空时写入 keep["panel"]（各有效信号日的因子截面），供诊断面板复用。"""
     if p.factor not in all_factors():
         raise ValueError(f"未知因子: {p.factor}")
     if p.freq not in PERIODS_PER_YEAR:
@@ -122,6 +123,9 @@ def analyze_factor(p: AnalysisParams) -> dict:
     dates = [d for d in sig[:-1] if d in panel]
     if len(dates) < 6:
         raise ValueError("有效截面不足（检查股票池或过滤条件）")
+
+    if keep is not None:
+        keep["panel"] = {d: panel[d] for d in dates}
 
     ppy = PERIODS_PER_YEAR[p.freq]
     ic, coverage, grp_ret, top_sets, turnover = [], [], [], [], []

@@ -18,9 +18,29 @@ from backend.db.conn import connect, query_df
 from backend.factors.build import FACTORS
 from backend import screener
 from backend.formula import FormulaError, all_factors
+from backend.market import MarketMiddleware, current, use_market
 
 app = FastAPI(title="Quant Factor Lab")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+app.add_middleware(MarketMiddleware)
+
+
+def _benchmarks() -> dict:
+    return {"us.NDX": "纳斯达克100"} if current() == "us" else BENCHMARKS
+
+
+def _market_indicators() -> dict:
+    """内置市场指标；美股用纳斯达克100替换两个 A 股指数。"""
+    from backend.factors.build import MARKET_INDICATORS
+    if current() != "us":
+        return MARKET_INDICATORS
+    out = {k: v for k, v in MARKET_INDICATORS.items() if k not in ("hs300", "zz500")}
+    out["momentum"] = out["momentum"] | {"label": "纳斯达克100动量分位"}
+    out["amount_yi"] = out["amount_yi"] | {"label": "成分股成交额", "unit": "亿美元"}
+    out["ndx"] = {"label": "纳斯达克100", "unit": "点", "group": "指数"}
+    return out
 
 
 def records(df: pd.DataFrame) -> list[dict]:
@@ -48,13 +68,16 @@ def meta():
         tables = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables").fetchall()}
         etl = con.execute("SELECT task, status, message, updated_at FROM etl_log ORDER BY task").df()
         from backend.backtest.universe import NEUTRALIZE, UNIVERSES
-        info = {"etl": records(etl), "factors": all_factors(), "benchmarks": BENCHMARKS,
-                "universes": UNIVERSES, "neutralize": NEUTRALIZE}
+        us = current() == "us"
+        from backend.backtest.universe import US_UNIVERSES
+        info = {"market": current(), "etl": records(etl), "factors": all_factors(), "benchmarks": _benchmarks(),
+                "universes": US_UNIVERSES if us else UNIVERSES, "neutralize": NEUTRALIZE}
         if "factor_daily" in tables:
             r = con.execute("SELECT min(date), max(date), count(DISTINCT code) FROM factor_daily").fetchone()
             info.update(start=str(r[0]), end=str(r[1]), n_stocks=r[2])
             info["industries"] = [x[0] for x in con.execute(
                 "SELECT industry, count(*) n FROM stock_basic WHERE status = 1 AND industry IS NOT NULL "
+                + ("AND in_universe " if us else "") +
                 "GROUP BY 1 ORDER BY n DESC").fetchall()]
         info["ready"] = "factor_daily" in tables
     return info
@@ -80,7 +103,7 @@ def market_overview(date: dt.date | None = None):
         SELECT code, date, close, pct_chg FROM index_daily
         WHERE date <= ? ORDER BY date""", [date])
     indices = []
-    for code, name in BENCHMARKS.items():
+    for code, name in _benchmarks().items():
         g = idx[idx.code == code]
         if g.empty:
             continue
@@ -108,13 +131,13 @@ def market_stocks(date: dt.date | None = None):
     df = query_df("""SELECT code, name, industry, close, pct_chg, amount/1e8 AS amount, turnover, float_mv,
                             pe_ttm, pb, roe_ann, mom_20, vol_60
                      FROM factor_daily WHERE date = ? ORDER BY amount DESC LIMIT 1000""", [date])
+    df = screener.current_members(df)
     return {"date": str(date), "rows": records(df)}
 
 
 # ---------------- 市场指标 / 融合指标 ----------------
 def _market_df() -> pd.DataFrame:
-    from backend.factors.build import MARKET_INDICATORS
-    cols = [c for c in MARKET_INDICATORS]
+    cols = list(_market_indicators())
     df = query_df(f"SELECT date, {', '.join(cols)} FROM market_sentiment ORDER BY date")
     df["date"] = pd.to_datetime(df.date).dt.date
     return df.reset_index(drop=True)
@@ -132,8 +155,8 @@ def _clean_list(v: pd.Series, nd=4):
 @app.get("/api/market/indicators")
 def market_indicators(names: str = ""):
     """内置市场指标 + 已保存的融合指标；names 指定需要返回序列的指标（逗号分隔）。"""
-    from backend.factors.build import MARKET_INDICATORS
     from backend.formula import evaluate_ts
+    MARKET_INDICATORS = _market_indicators()
     saved = _market_formulas()
     out = {"builtin": MARKET_INDICATORS, "saved": saved, "dates": [], "series": {}}
     want = [n for n in names.split(",") if n]
@@ -178,8 +201,8 @@ class MarketFormulaReq(BaseModel):
 
 @app.post("/api/market/formulas")
 def save_market_formula(req: MarketFormulaReq):
-    from backend.factors.build import MARKET_INDICATORS
     from backend.formula import NAME_RE, evaluate_ts
+    MARKET_INDICATORS = _market_indicators()
     if not NAME_RE.match(req.name):
         raise HTTPException(400, "名称须为小写字母开头，只含小写字母/数字/下划线，2–32 位")
     if req.name in MARKET_INDICATORS:
@@ -205,16 +228,40 @@ def delete_market_formula(name: str):
 
 # ---------------- 个股 ----------------
 @app.get("/api/stocks/search")
-def search(q: str = "", limit: int = 20):
+def search(q: str = "", limit: int = 20, us: bool = False):
+    """us=true：A 股模式下同时搜索纳斯达克100（个股看板用）。美股模式下只搜美股。"""
+    us = us and current() == "cn"
     df = query_df("""SELECT code, name, industry, status FROM stock_basic
-                     WHERE (code ILIKE ? OR name ILIKE ?) ORDER BY status DESC, in_universe DESC, code LIMIT ?""",
-                  [f"%{q}%", f"%{q}%", limit])
-    return records(df)
+                     WHERE (code ILIKE ? OR name ILIKE ?)
+                     ORDER BY code ILIKE ? DESC, status DESC, in_universe DESC, code LIMIT ?""",
+                  [f"%{q}%", f"%{q}%", q, limit])
+    out = records(df)
+    if us:
+        with use_market("us"):
+            u = query_df("""SELECT code, name, '美股' AS industry, status FROM stock_basic
+                            WHERE code ILIKE ? OR name ILIKE ?
+                            ORDER BY code ILIKE ? DESC, status DESC, code LIMIT ?""",
+                         [f"%{q}%", f"%{q}%", q, limit])
+        rows = records(u)
+        # 代码完全匹配的美股排最前，其余排在 A 股之后
+        exact = [r for r in rows if r["code"].lower() == q.lower()]
+        out = (exact + out)[:limit]
+        out += [r for r in rows if r not in exact][:max(limit - len(out), 4)]
+    return out
+
+
+def _is_us(code: str) -> bool:
+    return not code.startswith(("sh.", "sz.", "bj."))
 
 
 @app.get("/api/stocks/{code}")
 def stock_detail(code: str, years: int = Query(3, ge=0, le=15)):
     """years=0 返回全部历史（前端按时间窗口自行截取）。"""
+    with use_market("us" if _is_us(code) else "cn"):
+        return _stock_detail(code, years)
+
+
+def _stock_detail(code: str, years: int):
     basic = query_df("SELECT * FROM stock_basic WHERE code = ?", [code])
     if basic.empty:
         raise HTTPException(404, "股票不存在")
@@ -255,10 +302,7 @@ def stock_detail(code: str, years: int = Query(3, ge=0, le=15)):
 
 @app.get("/api/stocks/{code}/financials")
 def stock_financials(code: str, limit: int = 20):
-    df = query_df("""SELECT report_date, effective_date, revenue, revenue_yoy, net_profit, net_profit_yoy,
-                            op_profit, total_expense, op_cost, sell_exp, admin_exp, fin_exp, eps, bps, roe,
-                            roe_ann, gross_margin
-                     FROM financial_report WHERE code = ? ORDER BY report_date DESC LIMIT ?""", [code, limit])
+    df = query_df("SELECT * FROM financial_report WHERE code = ? ORDER BY report_date DESC LIMIT ?", [code, limit])
     return records(df.iloc[::-1])
 
 
@@ -292,6 +336,18 @@ def stock_balance(code: str, refresh: bool = False):
 
 
 # ---------------- 对比 ----------------
+@app.get("/api/compare/candidates")
+def compare_candidates():
+    """公司对比的候选列表：最新交易日全部股票，含行业大类，按流通市值（亿元）从大到小。"""
+    from backend.fin_deciles import SECTORS, sector_of
+    df = query_df("""SELECT code, name, industry, float_mv FROM factor_daily
+                     WHERE date = ? AND coalesce(is_st, false) = false AND float_mv IS NOT NULL
+                     ORDER BY float_mv DESC""", [_latest()])
+    df = screener.current_members(df)
+    df["sector"] = df.industry.map(sector_of)
+    return {"sectors": list(SECTORS), "rows": records(df)}
+
+
 @app.get("/api/compare")
 def compare(codes: str, years: int = 3):
     cl = [c for c in codes.split(",") if c][:6]
@@ -312,7 +368,7 @@ def compare(codes: str, years: int = 3):
                        "values": [round(float(x), 4) for x in nav]})
         stats.append({"code": code, "ann_return": float(nav.iloc[-1] ** (252 / n) - 1) * 100 if n > 0 else None,
                       "ann_vol": float(g.ret.std() * np.sqrt(252) * 100), "max_dd": float(dd * 100)})
-    snap = query_df(f"""SELECT {', '.join(screener.SNAPSHOT_COLS)} FROM factor_daily
+    snap = query_df(f"""SELECT {', '.join(screener.SNAPSHOT_COLS)} FROM factor_view
                         WHERE code IN (SELECT unnest(?::VARCHAR[])) AND date = ?""", [cl, _latest()])
     snap = snap.merge(pd.DataFrame(stats), on="code", how="left") if stats else snap
     return {"series": series, "table": records(snap)}
@@ -422,16 +478,24 @@ def _pool_filters(pool_id, rules, industries, expr):
     return rules, industries, expr
 
 
-@app.post("/api/backtest")
-def backtest(req: BacktestReq):
-    from backend.backtest.engine import BacktestParams, FactorSpec, run_backtest
+def _backtest_params(req: BacktestReq):
+    from backend.backtest.engine import BacktestParams, FactorSpec
 
     rules, industries, expr = _pool_filters(req.pool_id, [r.model_dump() for r in req.rules], req.industries, req.expr)
-    p = BacktestParams(
+    if current() == "us":  # 美股只有一个基准，默认不计佣金
+        req = req.model_copy(update={"benchmark": "us.NDX", "commission": 0.0})
+    return BacktestParams(
         factors=[FactorSpec(f.name, f.weight, f.direction) for f in req.factors],
         start=req.start, end=req.end, freq=req.freq, top_n=req.top_n, rules=rules, industries=industries,
         benchmark=req.benchmark, commission=req.commission, slippage=req.slippage, universe=req.universe,
         neutralize=req.neutralize, expr=expr, min_amount=req.min_amount, exclude_st=req.exclude_st)
+
+
+@app.post("/api/backtest")
+def backtest(req: BacktestReq):
+    from backend.backtest.engine import run_backtest
+
+    p = _backtest_params(req)
     try:
         res = run_backtest(p)
     except (ValueError, FormulaError) as e:
@@ -486,6 +550,28 @@ def delete_backtest(run_id: str):
     return {"ok": True}
 
 
+@app.get("/api/backtests/{run_id}/attribution")
+def backtest_attribution(run_id: str):
+    """按保存的回测参数用当前数据重放持仓，做行业 / 风格 / 特质归因。"""
+    from backend.backtest.attribution import attribute
+    from backend.backtest.engine import run_backtest
+    df = query_df("SELECT params FROM backtest_run WHERE run_id = ?", [run_id])
+    if df.empty:
+        raise HTTPException(404, "回测记录不存在")
+    req = BacktestReq.model_validate_json(df.params.iloc[0])
+
+    def compute():
+        trace: dict = {}
+        p = _backtest_params(req)
+        run_backtest(p, trace)
+        return attribute(trace["weights"], trace["nav"], p.benchmark)
+
+    try:
+        return _cached_analysis("attr:" + req.model_dump_json(), compute)
+    except (ValueError, FormulaError) as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/backtests/{run_id}")
 def get_backtest(run_id: str):
     df = query_df("SELECT run_id, name, params, result FROM backtest_run WHERE run_id = ?", [run_id])
@@ -498,7 +584,10 @@ def get_backtest(run_id: str):
 # ---------------- 财报 ----------------
 @app.get("/api/financials/periods")
 def fin_periods():
-    df = query_df("SELECT report_date, count(*) n FROM financial_report GROUP BY 1 ORDER BY 1 DESC")
+    # 美股财季错开，刚开始披露的季末只有个别公司，不足 20 家的不列出
+    least = 20 if current() == "us" else 1
+    df = query_df("SELECT report_date, count(*) n FROM financial_report GROUP BY 1 HAVING count(*) >= ? "
+                  "ORDER BY 1 DESC", [least])
     return records(df)
 
 
@@ -527,9 +616,93 @@ class FinDownloadReq(BaseModel):
     report_date: dt.date
 
 
+@app.get("/api/financials/sectors")
+def financial_sectors():
+    from backend.fin_deciles import SECTORS, SUBSETS
+    return list(SECTORS) + list(SUBSETS)
+
+
+@app.get("/api/financials/deciles")
+def financial_deciles(start: dt.date = dt.date(2015, 1, 1), end: dt.date | None = None, date: dt.date | None = None,
+                      sector: str | None = None, neutral: bool = False):
+    """财务指标分层。不传 date：2015 年至今月度调仓的各组年化收益；传 date：吸附到最近的报告期，返回该期截面的区间收益。
+    sector 限定行业大类，neutral 为行业内分组。缺少数据的指标返回 available=false。"""
+    from backend.fin_deciles import decile_at, decile_returns, nearest_period
+    try:
+        if date:
+            return _cached_analysis(f"fin_deciles_at:{nearest_period(date)}:{sector}:{neutral}",
+                                    lambda: decile_at(date, sector, neutral))
+        return _cached_analysis(f"fin_deciles:{start}:{end}:{sector}:{neutral}",
+                                lambda: decile_returns(start, end, sector, neutral))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/financials/liquidity")
+def financial_liquidity(report_date: dt.date | None = None, sector: str | None = None,
+                        universe_only: bool = False, limit: int = Query(200, ge=1, le=2000)):
+    """流动性看板：一年内到期债务 vs 账上现金的缺口（金融行业除外）。口径见 backend/liquidity.py。"""
+    from backend import liquidity
+    try:
+        r = liquidity.snapshot(report_date, sector, universe_only, limit)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    r["rows"] = records(r["rows"])
+    return r
+
+
+# ---------------- ST 看板 ----------------
+@app.get("/api/st/board")
+def st_board_view():
+    """当前 ST 股：警示等级、摘帽条件、连续改善、历史摘帽概率。仅 A 股。"""
+    from backend import st_board
+    if current() == "us":
+        raise HTTPException(400, "ST 看板只适用于 A 股")
+    try:
+        return st_board.board()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+# ---------------- 可转债看板 ----------------
+@app.get("/api/cb/board")
+def cb_board_view():
+    """当前全市场可转债筛选 + 选券规则的历史回测。仅 A 股。"""
+    from backend import cb_board
+    if current() == "us":
+        raise HTTPException(400, "可转债看板只适用于 A 股")
+    try:
+        return cb_board.board()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class StRefreshReq(BaseModel):
+    codes: list[str] = Field(min_length=1, max_length=50)
+
+
+@app.post("/api/st/refresh")
+def st_refresh(req: StRefreshReq):
+    """拉取关注股的最新公告、摘录和业绩预告。"""
+    from backend.etl import st_info
+    if current() == "us":
+        raise HTTPException(400, "ST 看板只适用于 A 股")
+    codes = [c for c in req.codes if c in set(st_info.current_st_codes())]
+    if not codes:
+        return {"errors": []}
+    if not _etl_lock.acquire(blocking=False):
+        raise HTTPException(409, "已有下载任务在运行")
+    try:
+        return {"errors": st_info.refresh(codes)}
+    finally:
+        _etl_lock.release()
+
+
 @app.post("/api/etl/financials")
 def download_financials(req: FinDownloadReq):
     """按报告期下载全市场财报（后台线程）。"""
+    if current() == "us":
+        raise HTTPException(400, "美股财报请在「数据管理」运行美股更新任务")
     if req.report_date.month not in (3, 6, 9, 12) or req.report_date.day not in (30, 31):
         raise HTTPException(400, "报告期须为季末日期，如 2024-12-31")
     if not _etl_lock.acquire(blocking=False):
@@ -643,7 +816,7 @@ _analysis_cache: dict = {}
 def _cached_analysis(key: str, fn):
     from backend.backtest.universe import _panel_version
     from backend.formula import custom_factors
-    full = f"{_panel_version()}|{sorted((k, v['expr']) for k, v in custom_factors().items())}|{key}"
+    full = f"{current()}|{_panel_version()}|{sorted((k, v['expr']) for k, v in custom_factors().items())}|{key}"
     if full not in _analysis_cache:
         if len(_analysis_cache) > 64:
             _analysis_cache.clear()
@@ -674,6 +847,21 @@ def analysis_factor(req: AnalysisReq):
                        industries=industries, expr=expr, min_amount=req.min_amount)
     try:
         return _cached_analysis("factor:" + req.model_dump_json(), lambda: analyze_factor(p))
+    except (ValueError, FormulaError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/analysis/diagnose")
+def analysis_diagnose(req: AnalysisReq):
+    """单因子诊断：四种中性化版本的分层 / 多空 / IC，以及风格、行业相关性。neutralize 字段被忽略。"""
+    from backend.analysis import AnalysisParams
+    from backend.factor_diag import diagnose_factor
+    rules, industries, expr = _pool_filters(req.pool_id, [], [], req.expr)
+    p = AnalysisParams(factor=req.factor, direction=req.direction, start=req.start, end=req.end, freq=req.freq,
+                       groups=req.groups, universe=req.universe, rules=rules, industries=industries, expr=expr,
+                       min_amount=req.min_amount)
+    try:
+        return _cached_analysis("diag:" + req.model_dump_json(), lambda: diagnose_factor(p))
     except (ValueError, FormulaError) as e:
         raise HTTPException(400, str(e))
 
@@ -723,13 +911,14 @@ ETL_TASKS = {
     "st": (["st"], "历史 ST 状态（较慢，约 30–40 分钟）"),
     "shares": (["shares"], "退市股流通股本回填（baostock）"),
     "factors": (["factors"], "重建因子表与情绪指数"),
+    "us": (["us"], "美股纳斯达克100：成分股 + 行情 + 财报 + 因子（约 10 分钟）"),
 }
 _procs: dict = {}
 
 
 @app.get("/api/data/status")
 def data_status():
-    from backend.config import DB_PATH
+    from backend.db.conn import db_path
     with connect() as con:
         tables = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables").fetchall()}
 
@@ -770,10 +959,10 @@ def data_status():
                           FROM (SELECT DISTINCT code FROM daily_bar) b JOIN stock_basic s USING (code)""") if "daily_bar" in tables else None
         etl = con.execute("SELECT task, status, message, updated_at FROM etl_log ORDER BY updated_at DESC").df()
     running = {k: v["started"] for k, v in _procs.items() if v["proc"].poll() is None}
-    return {"tables": rows, "etl": records(etl), "db_size_mb": round(DB_PATH.stat().st_size / 2**20, 1),
+    return {"tables": rows, "etl": records(etl), "db_size_mb": round(db_path().stat().st_size / 2**20, 1),
             "coverage": {"listed": coverage[0], "delisted": coverage[1]} if coverage else None,
             "tasks": [{"key": k, "label": v[1], "running": k in running, "started": running.get(k)}
-                      for k, v in ETL_TASKS.items()]}
+                      for k, v in ETL_TASKS.items() if (k == "us") == (current() == "us")]}
 
 
 class EtlReq(BaseModel):

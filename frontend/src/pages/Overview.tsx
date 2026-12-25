@@ -1,3 +1,4 @@
+import { isUs } from '../lib/market'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Badge, Card, ErrorBox, Loading, PageHeader, Segmented, Stat } from '../components/ui'
@@ -82,7 +83,7 @@ export default function Overview() {
   return (
     <>
       <PageHeader eyebrow="Market Overview" title="市场总览"
-        desc={`全 A 股 · 数据截至 ${d.date}`} />
+        desc={`${isUs ? '纳斯达克100 成分股' : '全 A 股'} · 数据截至 ${d.date}`} />
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="上涨" value={d.stats.up?.toLocaleString()} tone="up" sub={`占比 ${pct(d.stats.up / d.stats.n * 100, 1)}`} />

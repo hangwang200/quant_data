@@ -9,6 +9,7 @@ import time
 import numpy as np
 import pandas as pd
 
+from backend import market
 from backend.db.conn import query_df
 from backend.formula import FormulaError, all_factors, base_columns, evaluate, materialize
 from backend.screener import apply_rules
@@ -27,6 +28,7 @@ _mem: dict = {}
 
 
 def _cached(key: str, ttl: float, fn):
+    key = f"{market.current()}:{key}"
     with _lock:
         hit = _mem.get(key)
         if hit and time.time() - hit[0] < ttl:
@@ -43,6 +45,9 @@ def clear_cache():
 
 
 # ---------------- 股票池 ----------------
+US_UNIVERSES = {"all": "纳斯达克100（历史成分）", "core": "当前纳斯达克100"}
+
+
 def _load_members():
     df = query_df("SELECT index_code, date, code FROM index_member")
     if df.empty:
@@ -56,11 +61,13 @@ def _load_members():
 
 def universe_codes(universe: str, d: dt.date) -> set | None:
     """信号日 d 时的股票池；None 表示不限制。历史成分取 d 之前最近一次快照。"""
+    if market.current() == "us":  # 美股只有纳斯达克100："当前成分"之外一律按历史成分
+        universe = "core" if universe == "core" else "ndx"
     if universe in ("all", None, ""):
         return None
     if universe == "core":
         return _cached("core", 300, lambda: set(query_df("SELECT code FROM stock_basic WHERE in_universe").code))
-    if universe not in UNIVERSES:
+    if universe not in UNIVERSES and universe != "ndx":
         raise ValueError(f"未知股票池: {universe}")
     dates, snaps = _cached("members", 300, _load_members)
     if not dates:
@@ -114,19 +121,19 @@ def neutralize(z: pd.Series, df: pd.DataFrame, how) -> pd.Series:
     how = set(how or [])
     if not how or len(z) < 10:
         return z
-    cols = []
-    if "industry" in how:
-        ind = df["industry"].fillna("未知")
-        cols.append(pd.get_dummies(ind, dtype=float).values)
-    else:
-        cols.append(np.ones((len(z), 1)))
+    y = z.astype(float)
+    lmv = None
     if "size" in how:
         lmv = np.log(df["float_mv"].where(df["float_mv"] > 0))
-        cols.append(lmv.fillna(lmv.median()).fillna(0).values.reshape(-1, 1))
-    X = np.hstack(cols)
-    y = z.values.astype(float)
-    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
-    resid = pd.Series(y - X @ beta, index=z.index)
+        lmv = lmv.fillna(lmv.median()).fillna(0)
+    # 等价于对哑变量做 OLS：先在行业内（或全截面）去均值，再对去均值后的市值做一元回归（FWL 定理），速度快得多
+    key = df["industry"].fillna("未知") if "industry" in how else pd.Series(0, index=df.index)
+    resid = y - y.groupby(key.values).transform("mean")
+    if lmv is not None:
+        x = lmv - lmv.groupby(key.values).transform("mean")
+        sxx = float(x.values @ x.values)
+        if sxx > 1e-12:
+            resid = resid - x * (float(x.values @ resid.values) / sxx)
     sd = resid.std()
     return (resid - resid.mean()) / (sd if sd and np.isfinite(sd) else 1.0)
 
@@ -180,7 +187,7 @@ _PANEL_SQL = """
 WITH c AS (SELECT code, (row_number() OVER (ORDER BY code) - 1)::INTEGER AS ci
            FROM (SELECT DISTINCT code FROM factor_daily)),
      d AS (SELECT date, (row_number() OVER (ORDER BY date) - 1)::INTEGER AS di
-           FROM (SELECT DISTINCT date FROM index_daily WHERE code = 'sh.000300'))
+           FROM (SELECT DISTINCT date FROM index_daily WHERE code = '{cal}'))
 SELECT c.ci, d.di, f.open_hfq::FLOAT AS o, f.close_hfq::FLOAT AS cl,
        coalesce(f.one_price, false) AND coalesce(f.pct_chg, 0) > 0 AS lu,
        coalesce(f.one_price, false) AND coalesce(f.pct_chg, 0) < 0 AS ld
@@ -191,11 +198,12 @@ FROM factor_daily f JOIN c USING (code) JOIN d USING (date)
 def _build_panel() -> dict:
     """在 DuckDB 中把 (code, date) 映射为整数下标后直接取 numpy 数组，避免上千万个 Python 字符串。"""
     from backend.db.conn import connect
+    index = market.CALENDAR_INDEX[market.current()]
     with connect() as con:
         cal = list(pd.to_datetime(con.execute(
-            "SELECT DISTINCT date FROM index_daily WHERE code = 'sh.000300' ORDER BY date").df().date).dt.date)
+            f"SELECT DISTINCT date FROM index_daily WHERE code = '{index}' ORDER BY date").df().date).dt.date)
         codes = con.execute("SELECT DISTINCT code FROM factor_daily ORDER BY code").df().code.tolist()
-        a = con.execute(_PANEL_SQL).fetchnumpy()
+        a = con.execute(_PANEL_SQL.format(cal=index)).fetchnumpy()
         delisted = set(con.execute("SELECT code FROM stock_basic WHERE status = 0").df().code)
     didx = {d: i for i, d in enumerate(cal)}
     cidx = {c: i for i, c in enumerate(codes)}
@@ -225,12 +233,13 @@ def _build_panel() -> dict:
 
 def price_panel() -> dict:
     ver = _panel_version()
+    key = f"{market.current()}:panel"
     with _lock:
-        hit = _mem.get("panel")
+        hit = _mem.get(key)
     if hit and hit[1]["ver"] == ver:
         return hit[1]
     p = _build_panel()
     p["ver"] = ver
     with _lock:
-        _mem["panel"] = (time.time(), p)
+        _mem[key] = (time.time(), p)
     return p

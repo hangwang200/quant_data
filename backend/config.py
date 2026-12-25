@@ -6,6 +6,9 @@ DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)
 DB_PATH = Path(os.environ.get("QUANT_DB", DATA_DIR / "quant.duckdb"))
 
+# 美股（纳斯达克100）单独一个库，不与 A 股数据混放
+US_DB_PATH = Path(os.environ.get("QUANT_US_DB", DATA_DIR / "us.duckdb"))
+
 # 行情起始日：回测从 2015 开始，多留一年用于计算 120 日动量等回看因子
 PRICE_START = "2014-01-01"
 FIN_START_YEAR = 2013

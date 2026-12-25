@@ -30,9 +30,11 @@ cd frontend && npm install && npm run dev      # 打开 http://localhost:5173
 | `python -m backend.cli etl --refresh-stocks` | 同上，并强制刷新股票列表 / 当前成分股 |
 | `python -m backend.cli etl --scope core` | 只更新当前沪深300+中证500（约 800 只） |
 | `python -m backend.cli prices` | 仅增量更新行情（全 A 股，已退市且已有数据的跳过） |
+| `python -m backend.cli finextra` | 补拉资产负债表/现金流量表字段（存货、应收、其他应付、经营现金流等，约 35 分钟），供财报页「指标分层」使用 |
 | `python -m backend.cli st` / `shares` / `members` / `dividends` | 历史 ST / 退市股流通股本 / 历史成分股 / 分红送配 |
 | `python -m backend.cli financials --date 2024-12-31` | 下载指定报告期财报（可多次 `--date`） |
 | `python -m backend.cli factors` | 仅重建因子表和情绪指数 |
+| `python -m backend.cli us` | 美股纳斯达克100：历史成分股、行情、财报、因子，写入 `data/us.duckdb`（约 10 分钟） |
 | `python -m pytest tests` | 运行测试（使用临时数据库，不影响本地数据） |
 
 ## 数据源
@@ -90,6 +92,18 @@ Windows 下 DuckDB 打开文件时会加独占锁，否则上传会报 `Permissi
 - 分红数据按报告期归属年度；个别"一年多次分红 + 送转"的情况每股口径可能有偏差。
 - 东方财富利润表不含研发费用；ROE 为报告期累计值按季度年化。
 
+## 美股（纳斯达克100）
+
+侧栏切换「A 股 / 美股纳指100」，各页面共用。前端用请求头 `X-Market: us` 让后端改读 `data/us.duckdb`。
+
+- 成分股变动来自 [jmccarrell/n100tickers](https://github.com/jmccarrell/n100tickers)，行情来自新浪，财报与行业来自东方财富。
+- 财季归到最近的自然季末，流量科目按自然年累计；EPS 为当前股本口径。
+- 部分退市公司取不到行情或财报（2015 年成分股约 87% 有行情、46% 有 PE），存在幸存者偏差。
+- 市值 = 股价 × (净利润 / 摊薄 EPS)，为估算值；非美元报告的公司（人民币、欧元、卢布）按外管局中间价折成美元：流量科目用期间均值，时点科目用期末值；同比、ROE 等比率按报告币种计算。PDD、JD、NTES、BIDU、TCOM 的每股数据按 ADS 比例换算。
+- 指标分层只有「利润收入增速差」可算，其余四项缺其他应付款、应交税费等科目。
+- 分拆（如 eBay 分拆 PayPal）未做复权；数据源漏记的拆股在 `backend/etl/us.py` 中手工修正。
+- 基准为价格指数（不含股息）。
+
 ## 目录
 
 ```
@@ -108,3 +122,20 @@ data/           quant.duckdb（不进 Git）
 frontend/       React + Vite + Tailwind + ECharts
 tests/          合成数据测试
 ```
+
+## ST 看板（仅 A 股）
+
+```bash
+python -m backend.cli stinfo   # 当前 ST 股的扣非、审计意见、公告标题 + 退市股历史财报，约 8 分钟
+```
+
+先更新行情再运行。页面口径与局限见 `backend/st_board.py` 顶部说明。
+
+公告原文摘录来自东方财富公告正文接口，请求过快会被限流；`stinfo` 中途停下时稍后重跑即可，已摘录的会跳过。关注股提醒只在打开 ST 看板页时检查。
+
+## 可转债看板（仅 A 股）
+
+`python -m backend.cli cb` 抓取可转债数据：发行列表和基本信息、2017 年以来每只转债（含已退市）的日频价格与估值、当前强赎状态。
+首次约一小时（逐只请求，已退市的只抓一次）；之后只刷新在市转债，几分钟。连续失败会停下，稍后重跑续抓。
+页面「可转债」给出双低、低价、低溢价进攻、债底保护四种选券规则的当前入选名单，以及同一规则 2017 年以来的月度回测（只含价格涨跌）。
+

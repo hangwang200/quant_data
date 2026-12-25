@@ -6,21 +6,28 @@ DuckDB 同一时刻只允许一个进程写入，且写入进程持有文件锁�
 """
 from contextlib import contextmanager
 from pathlib import Path
+import threading
 import time
 
 import duckdb
 
-from backend.config import DB_PATH
+from backend import market
+from backend.config import DB_PATH, US_DB_PATH
 
 SCHEMA = Path(__file__).with_name("schema.sql")
-_initialized = False
+_initialized: set = set()
+_init_lock = threading.Lock()
+
+
+def db_path() -> Path:
+    return US_DB_PATH if market.current() == "us" else DB_PATH
 
 
 def _open(read_only: bool, retries: int = 60):
     last = None
     for _ in range(retries):
         try:
-            return duckdb.connect(str(DB_PATH), read_only=read_only)
+            return duckdb.connect(str(db_path()), read_only=read_only)
         except duckdb.IOException as e:  # 文件被其他进程锁住
             last = e
             time.sleep(0.5)
@@ -28,15 +35,21 @@ def _open(read_only: bool, retries: int = 60):
 
 
 def init_db():
-    global _initialized
-    if _initialized:
+    path = db_path()
+    if path in _initialized:
         return
-    con = _open(read_only=False)
-    try:
-        con.execute(SCHEMA.read_text(encoding="utf-8"))
-    finally:
-        con.close()
-    _initialized = True
+    # 加锁：服务刚启动时多个请求并发进来，一个在读写建表时另一个以只读打开同一个库会报错
+    with _init_lock:
+        if path in _initialized:
+            return
+        con = _open(read_only=False)
+        try:
+            con.execute(SCHEMA.read_text(encoding="utf-8"))
+            if market.current() == "us":
+                con.execute(SCHEMA.with_name("us_schema.sql").read_text(encoding="utf-8"))
+        finally:
+            con.close()
+        _initialized.add(path)
 
 
 @contextmanager

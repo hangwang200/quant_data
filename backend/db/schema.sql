@@ -143,3 +143,91 @@ CREATE TABLE IF NOT EXISTS balance_sheet (
     fetched_at  TIMESTAMP,
     PRIMARY KEY (code, report_date)
 );
+
+-- 资产负债表 / 现金流量表补充字段（东方财富 RPT_F10_FINANCE_GBALANCE / GCASHFLOW，现金流为年内累计值）
+CREATE TABLE IF NOT EXISTS fin_extra (
+    code           VARCHAR,
+    report_date    DATE,
+    notice_date    DATE,      -- 公告日
+    effective_date DATE,      -- 回测可用日 = min(公告日, 法定披露截止日)
+    inventory      DOUBLE,    -- 存货
+    receivable     DOUBLE,    -- 应收账款
+    other_payable  DOUBLE,    -- 其他应付款（合计项，含应付利息/股利）
+    tax_payable    DOUBLE,    -- 应交税费
+    other_cur_liab DOUBLE,    -- 其他流动负债
+    op_cash_out    DOUBLE,    -- 经营活动现金流出小计（累计）
+    op_cash_net    DOUBLE,    -- 经营活动现金流量净额（累计）
+    sales_cash     DOUBLE,    -- 销售商品、提供劳务收到的现金（累计）
+    PRIMARY KEY (code, report_date)
+);
+
+-- 流动性看板字段（一年内到期债务 vs 账上现金），存量表用 ADD COLUMN 迁移
+ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS cash          DOUBLE;  -- 货币资金
+ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS trade_fin     DOUBLE;  -- 交易性金融资产
+ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS short_loan    DOUBLE;  -- 短期借款
+ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS due_1y        DOUBLE;  -- 一年内到期的非流动负债（含一年内到期的租赁负债）
+ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS short_bond    DOUBLE;  -- 应付短期债券
+ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS note_payable  DOUBLE;  -- 应付票据
+ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS total_cur_liab DOUBLE; -- 流动负债合计
+ALTER TABLE fin_extra ADD COLUMN IF NOT EXISTS sale_expense   DOUBLE; -- 销售费用（利润表，累计）
+
+-- ST 看板：当前 ST 股票的扣非净利润、审计意见等（东方财富利润表 + 资产负债表）
+CREATE TABLE IF NOT EXISTS st_fin (
+    code VARCHAR, report_date DATE, revenue DOUBLE, total_profit DOUBLE, deduct_profit DOUBLE,
+    parent_equity DOUBLE, opinion VARCHAR,
+    PRIMARY KEY (code, report_date)
+);
+
+-- ST 看板：近期公告标题
+CREATE TABLE IF NOT EXISTS st_notice (
+    code VARCHAR, notice_date DATE, title VARCHAR, art_code VARCHAR,
+    PRIMARY KEY (code, art_code)
+);
+
+-- ST 看板：退市股的历史财报（financial_report 不含退市股；单独存放，不影响回测），用于摘帽概率的历史样本
+CREATE TABLE IF NOT EXISTS st_hist_fin (
+    code VARCHAR, report_date DATE, effective_date DATE, revenue DOUBLE, net_profit DOUBLE, net_profit_yoy DOUBLE,
+    total_profit DOUBLE, bps DOUBLE, roe DOUBLE, ocf_ps DOUBLE,
+    PRIMARY KEY (code, report_date)
+);
+
+-- ST 看板：业绩预告（东方财富结构化数据）
+CREATE TABLE IF NOT EXISTS st_forecast (
+    code VARCHAR, report_date DATE, item VARCHAR, notice_date DATE, lower DOUBLE, upper DOUBLE,
+    PRIMARY KEY (code, report_date, item)
+);
+
+-- ST 看板：股权质押比例（中登，全部股东合计占总股本 %；没有质押的股票记 0）
+CREATE TABLE IF NOT EXISTS st_pledge (
+    code VARCHAR PRIMARY KEY, trade_date DATE, ratio DOUBLE
+);
+
+-- ST 看板：公告正文摘录（kind: reason 戴帽原因 / occupy 资金占用 / investor 重整投资人）
+CREATE TABLE IF NOT EXISTS st_text (
+    code VARCHAR, kind VARCHAR, art_code VARCHAR, notice_date DATE, title VARCHAR, excerpt VARCHAR,
+    PRIMARY KEY (code, kind)
+);
+
+-- 可转债：基本信息（同花顺发行列表 + 东方财富 F10）
+CREATE TABLE IF NOT EXISTS cb_basic (
+    code VARCHAR PRIMARY KEY, name VARCHAR, stock_code VARCHAR, stock_name VARCHAR,
+    listing_date DATE, delist_date DATE, maturity_date DATE, rating VARCHAR,
+    issue_size DOUBLE,          -- 发行规模（亿元）
+    coupon_text VARCHAR         -- 票面利率说明原文
+);
+
+-- 可转债：日频（东方财富价值分析）。收盘价、纯债价值、转股价值，溢价率为 %
+CREATE TABLE IF NOT EXISTS cb_daily (
+    code VARCHAR, date DATE, close DOUBLE, pure_value DOUBLE, conv_value DOUBLE,
+    premium DOUBLE, pure_premium DOUBLE,
+    PRIMARY KEY (code, date)
+);
+
+-- 可转债：当前快照（集思录强赎表，每次同步整表覆盖）
+CREATE TABLE IF NOT EXISTS cb_live (
+    code VARCHAR PRIMARY KEY, name VARCHAR, price DOUBLE, stock_code VARCHAR, stock_name VARCHAR,
+    issue_size DOUBLE, size_left DOUBLE,      -- 亿元
+    conv_start DATE, last_trade DATE, maturity_date DATE,
+    conv_price DOUBLE, trigger_ratio DOUBLE, trigger_price DOUBLE, stock_price DOUBLE,
+    redeem_price DOUBLE, count_text VARCHAR, redeem_status VARCHAR, redeem_clause VARCHAR
+);

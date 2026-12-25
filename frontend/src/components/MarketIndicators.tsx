@@ -1,3 +1,4 @@
+import { marketKey } from '../lib/market'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, Button, Card, ErrorBox, Field, Loading } from './ui'
 import { Chart, axisStyle } from './Chart'
@@ -22,7 +23,7 @@ const MAX = 6
 const TS_FUNCS = 'ma(x,n) ema(x,n) ts_rank(x,n) ts_zscore(x,n) ts_max/ts_min/ts_std(x,n) diff(x,n) lag(x,n) pct_change(x,n) where(c,a,b) + − × ÷ > < and or'
 
 function load(): string[] {
-  try { const v = JSON.parse(localStorage.getItem('mkt_ind') ?? ''); if (Array.isArray(v) && v.length) return v } catch { /* ignore */ }
+  try { const v = JSON.parse(localStorage.getItem(marketKey('mkt_ind')) ?? ''); if (Array.isArray(v) && v.length) return v } catch { /* ignore */ }
   return DEFAULT
 }
 
@@ -75,7 +76,7 @@ export function MarketIndicators() {
   const [prev, setPrev] = useState<Preview | null>(null)
   const timer = useRef<number | undefined>(undefined)
 
-  useEffect(() => { try { localStorage.setItem('mkt_ind', JSON.stringify(sel)) } catch { /* ignore */ } }, [sel])
+  useEffect(() => { try { localStorage.setItem(marketKey('mkt_ind'), JSON.stringify(sel)) } catch { /* ignore */ } }, [sel])
   useEffect(() => {
     if (!sel.length) return
     let alive = true

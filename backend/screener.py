@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pandas as pd
 
+from backend import market
 from backend.db.conn import query_df
 from backend.factors.build import FACTORS, MARKET_FIELDS
 
@@ -37,12 +38,20 @@ def latest_date():
     return query_df("SELECT max(date) d FROM factor_daily").d.iloc[0]
 
 
+def current_members(df: pd.DataFrame) -> pd.DataFrame:
+    """美股库里还有历史成分股，最新截面只保留当前成分。"""
+    if market.current() != "us":
+        return df
+    return df[df.code.isin(query_df("SELECT code FROM stock_basic WHERE in_universe").code)]
+
+
 def snapshot(date=None, with_custom: bool = True) -> pd.DataFrame:
     """最新截面（含全部公式因子列）。"""
     from backend.formula import custom_factors, materialize
 
     date = date or latest_date()
     df = query_df(f"SELECT {', '.join(SNAPSHOT_COLS)} FROM factor_view WHERE date = ?", [date])
+    df = current_members(df)
     if with_custom:
         for name in custom_factors():
             try:

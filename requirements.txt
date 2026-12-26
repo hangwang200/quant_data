@@ -7,3 +7,5 @@ akshare>=1.20.60
 pyyaml
 baostock>=0.8.9
 pytest>=8
+polars>=1.0
+orjson>=3.9

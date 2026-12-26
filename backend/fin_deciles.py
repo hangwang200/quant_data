@@ -21,6 +21,7 @@ import datetime as dt
 
 import numpy as np
 import pandas as pd
+import polars as pl
 
 from backend import market
 from backend.backtest import universe as U
@@ -201,15 +202,20 @@ _COMPUTE = {"profit_revenue_gap": _profit_revenue_gap, "inventory_other_pay": _i
             "cash_out_profit_gap": _cash_out_profit_gap, "sale_expense_ratio": _sale_expense_ratio}
 
 
-def _asof(values: pd.DataFrame, dates: list[dt.date]) -> dict:
-    """{信号日: Series(code -> 指标值)}：每只股票取 effective_date <= 信号日 且报告期不早于 400 天前的最新一期。"""
-    v = values.sort_values("effective_date")
-    out = {}
-    for d in dates:
-        ts = pd.Timestamp(d)
-        cur = v[(v.effective_date <= ts) & (v.report_date >= ts - pd.Timedelta(days=400))]
-        cur = cur.sort_values(["code", "effective_date", "report_date"]).groupby("code").tail(1)
-        out[d] = cur.set_index("code").value
+def _asof(values: pd.DataFrame, dates: list[dt.date], cidx: dict[str, int]) -> np.ndarray:
+    """返回 [信号日, 股票下标] 的指标值矩阵，没有的为 NaN。
+    每只股票取 effective_date <= 信号日 且报告期不早于 400 天前的最新一期。"""
+    out = np.full((len(dates), len(cidx)), np.nan)
+    v = pl.DataFrame({"j": values.code.map(cidx).to_numpy(dtype=float, na_value=np.nan),
+                      "e": values.effective_date.to_numpy("datetime64[ms]"), "r": values.report_date.to_numpy("datetime64[ms]"),
+                      "x": values.value.to_numpy(dtype=float)})
+    v = v.lazy().filter(pl.col("j").is_not_nan()).with_columns(pl.col("j").cast(pl.Int32)).sort("j", "e", "r")
+    day = [dt.datetime.combine(d, dt.time()) for d in dates]
+    parts = pl.collect_all([
+        v.filter((pl.col("e") <= d) & (pl.col("r") >= d - dt.timedelta(days=400)))
+         .group_by("j", maintain_order=True).agg(pl.col("x").last()) for d in day])
+    for k, p in enumerate(parts):
+        out[k, p["j"].to_numpy()] = p["x"].to_numpy()
     return out
 
 
@@ -286,30 +292,34 @@ def decile_returns(start: dt.date = dt.date(2015, 1, 1), end: dt.date | None = N
     month_end_idx = [didx[d] for d in U.signal_dates(cal, "M")]
     snaps = U.load_snapshots(sig, U.snapshot_columns([]))
 
+    # 每个信号日的可选股票只与日期、行业有关，六个指标共用
+    pools = {}
+    for k, d in enumerate(sig):
+        buy, sell = didx[d] + 1, month_end_idx[k + 1]
+        if d not in snaps or buy >= len(cal) or sell < buy:
+            continue
+        df = _in_sector(U.filter_cross_section(snaps[d], d, "all", True, 365), sector)
+        df = df[df.code.isin(cidx)]
+        j = df.code.map(cidx).to_numpy(dtype=int)
+        o, c = open_[buy, j], close_[sell, j]
+        pools[k] = (j, df.industry, o, c, np.isfinite(o) & np.isfinite(c) & (o > 0) & ~limup[buy, j])
+
+    least = _min_stocks(sector)
     for key in runnable:
-        vals = _asof(_COMPUTE[key](), sig)
+        vals = _asof(_COMPUTE[key](), sig, cidx)
         rets = [[] for _ in range(GROUPS)]
         counts = []
-        for k, d in enumerate(sig):
-            if d not in snaps or d not in vals:
+        for k, (j, industry, o, c, ok) in pools.items():
+            x = vals[k, j]
+            has = np.isfinite(x)
+            if has.sum() < least:
                 continue
-            buy, sell = didx[d] + 1, month_end_idx[k + 1]
-            if buy >= len(cal) or sell < buy:
-                continue
-            df = _in_sector(U.filter_cross_section(snaps[d], d, "all", True, 365), sector)
-            x = df.code.map(vals[d] if len(vals[d]) else {}).astype(float)
-            df = df.assign(x=x.values).dropna(subset=["x"])
-            df = df[df.code.isin(cidx)]
-            if len(df) < _min_stocks(sector):
-                continue
-            j = df.code.map(cidx).values
-            o, c = open_[buy, j], close_[sell, j]
-            ok = np.isfinite(o) & np.isfinite(c) & (o > 0) & ~limup[buy, j]
-            ok = _eligible(df.industry, ok, neutral)
-            if ok.sum() < _min_stocks(sector):
+            x, industry, o, c = x[has], industry[has], o[has], c[has]
+            ok = _eligible(industry, ok[has], neutral)
+            if ok.sum() < least:
                 continue
             r = c[ok] / o[ok] - 1
-            q = _group_of(df.x.values[ok], df.industry.values[ok], neutral)
+            q = _group_of(x[ok], industry.values[ok], neutral)
             means = [r[q == g].mean() if (q == g).any() else np.nan for g in range(GROUPS)]
             if not np.isfinite(means).all():
                 continue

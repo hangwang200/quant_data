@@ -12,7 +12,7 @@ export function Chart({ option, height = 320, onEvents }: {
   const base: EChartsOption = {
     backgroundColor: 'transparent',
     color: c.series,
-    textStyle: { fontFamily: 'Inter, PingFang SC, Microsoft YaHei, sans-serif', color: c.muted },
+    textStyle: { fontFamily: '"Inter Variable", PingFang SC, Microsoft YaHei, sans-serif', color: c.muted },
     grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
     tooltip: {
       trigger: 'axis', backgroundColor: c.surface, borderColor: c.line, borderWidth: 1,

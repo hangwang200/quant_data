@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from backend.db.conn import connect, log_etl
 from backend.market import VIX_CODE
-from backend.factors.build import BREADTH_SQL, CONCENTRATION_SQL, MARKET_FIELDS, compute_sentiment
+from backend.factors.build import BREADTH_SQL, CONCENTRATION_SQL, MARKET_FIELDS, compute_sentiment, narrow_factors
 
 US_FACTOR_SQL = """
 CREATE OR REPLACE TABLE factor_daily AS
@@ -124,7 +124,6 @@ LEFT JOIN (SELECT f.code, f.report_date, x.op_cash_net, f.net_profit
        ON o.code = t.code AND o.report_date = last_day(date_trunc('quarter', t.fin_report_date + INTERVAL 45 DAY)
                                                        - INTERVAL 1 DAY)
 ASOF LEFT JOIN adj c0 ON t.code = c0.code AND t.date_1y >= c0.date
-ORDER BY t.date, t.code
 """
 
 
@@ -136,7 +135,7 @@ def _members_only(sql: str) -> str:
 def build_us():
     """须在 use_market("us") 内调用。"""
     with connect(read_only=False) as con:
-        con.execute(US_FACTOR_SQL)
+        con.execute(narrow_factors(US_FACTOR_SQL))
         n = con.execute("SELECT count(*) FROM factor_daily").fetchone()[0]
     build_us_sentiment()
     log_etl("factors", "ok", f"{n} rows")

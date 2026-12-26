@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import json
 import threading
 import uuid
@@ -10,6 +11,8 @@ import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import ORJSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -26,7 +29,16 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 
 app.add_middleware(MarketMiddleware)
+app.add_middleware(GZipMiddleware, minimum_size=2048, compresslevel=2)
 app.include_router(user_router)
+
+
+def fast_json(fn):
+    """数据量大的接口直接用 orjson 输出，跳过 FastAPI 逐个元素的检查转换（个股历史约省 50 毫秒）。NaN 输出为 null。"""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        return ORJSONResponse(fn(*args, **kwargs))
+    return wrapper
 
 
 def _benchmarks() -> dict:
@@ -92,6 +104,7 @@ def meta():
 
 # ---------------- 市场总览 ----------------
 @app.get("/api/market/overview")
+@fast_json
 def market_overview(date: dt.date | None = None):
     date = date or _latest()
     sent = query_df("SELECT * FROM market_sentiment ORDER BY date")
@@ -138,6 +151,7 @@ def market_overview(date: dt.date | None = None):
 
 
 @app.get("/api/market/stocks")
+@fast_json
 def market_stocks(date: dt.date | None = None):
     date = date or _latest()
     df = query_df("""SELECT code, name, industry, close, pct_chg, amount/1e8 AS amount, turnover, float_mv,
@@ -165,6 +179,7 @@ def _clean_list(v: pd.Series, nd=4):
 
 
 @app.get("/api/market/indicators")
+@fast_json
 def market_indicators(names: str = ""):
     """内置市场指标 + 已保存的融合指标；names 指定需要返回序列的指标（逗号分隔）。"""
     from backend.formula import evaluate_ts
@@ -267,6 +282,7 @@ def _is_us(code: str) -> bool:
 
 
 @app.get("/api/stocks/{code}")
+@fast_json
 def stock_detail(code: str, years: int = Query(3, ge=0, le=15)):
     """years=0 返回全部历史（前端按时间窗口自行截取）。"""
     with use_market("us" if _is_us(code) else "cn"):
@@ -349,6 +365,7 @@ def stock_balance(code: str, refresh: bool = False):
 
 # ---------------- 对比 ----------------
 @app.get("/api/compare/candidates")
+@fast_json
 def compare_candidates():
     """公司对比的候选列表：最新交易日全部股票，含行业大类，按流通市值（亿元）从大到小。"""
     from backend.fin_deciles import SECTORS, sector_of
@@ -361,6 +378,7 @@ def compare_candidates():
 
 
 @app.get("/api/compare")
+@fast_json
 def compare(codes: str, years: int = 3):
     cl = [c for c in codes.split(",") if c][:6]
     if not cl:
@@ -403,6 +421,7 @@ class ScreenReq(BaseModel):
 
 
 @app.post("/api/screener")
+@fast_json
 def run_screener(req: ScreenReq):
     try:
         df = screener.screen([r.model_dump() for r in req.rules], req.industries, req.exclude_st,
@@ -586,6 +605,7 @@ def backtest_attribution(run_id: str):
 
 
 @app.get("/api/backtests/{run_id}")
+@fast_json
 def get_backtest(run_id: str):
     df = query_df("SELECT run_id, name, params, result FROM backtest_run WHERE run_id = ?", [run_id])
     if df.empty:
@@ -640,18 +660,21 @@ def financial_deciles(start: dt.date = dt.date(2015, 1, 1), end: dt.date | None 
                       sector: str | None = None, neutral: bool = False):
     """财务指标分层。不传 date：2015 年至今月度调仓的各组年化收益；传 date：吸附到最近的报告期，返回该期截面的区间收益。
     sector 限定行业大类，neutral 为行业内分组。缺少数据的指标返回 available=false。"""
+    from backend.db.conn import data_version
     from backend.fin_deciles import decile_at, decile_returns, nearest_period
+    ver = data_version("financial_report", "fin_extra")
     try:
         if date:
-            return _cached_analysis(f"fin_deciles_at:{nearest_period(date)}:{sector}:{neutral}",
+            return _cached_analysis(f"fin_deciles_at:{ver}:{nearest_period(date)}:{sector}:{neutral}",
                                     lambda: decile_at(date, sector, neutral))
-        return _cached_analysis(f"fin_deciles:{start}:{end}:{sector}:{neutral}",
+        return _cached_analysis(f"fin_deciles:{ver}:{start}:{end}:{sector}:{neutral}",
                                 lambda: decile_returns(start, end, sector, neutral))
     except ValueError as e:
         raise HTTPException(400, str(e))
 
 
 @app.get("/api/financials/liquidity")
+@fast_json
 def financial_liquidity(report_date: dt.date | None = None, sector: str | None = None,
                         universe_only: bool = False, limit: int = Query(200, ge=1, le=2000)):
     """流动性看板：一年内到期债务 vs 账上现金的缺口（金融行业除外）。口径见 backend/liquidity.py。"""
@@ -666,6 +689,7 @@ def financial_liquidity(report_date: dt.date | None = None, sector: str | None =
 
 # ---------------- ST 看板 ----------------
 @app.get("/api/st/board")
+@fast_json
 def st_board_view():
     """当前 ST 股：警示等级、摘帽条件、连续改善、历史摘帽概率。仅 A 股。"""
     from backend import st_board
@@ -679,6 +703,7 @@ def st_board_view():
 
 # ---------------- 可转债看板 ----------------
 @app.get("/api/cb/board")
+@fast_json
 def cb_board_view():
     """当前全市场可转债筛选 + 选券规则的历史回测。仅 A 股。"""
     from backend import cb_board
@@ -1012,7 +1037,17 @@ def data_log(task: str, lines: int = 40):
     return {"lines": text[-lines:]}
 
 
+class Frontend(StaticFiles):
+    """assets 文件名带内容哈希，可长期缓存；index.html 每次都要确认，否则更新后浏览器仍显示旧页面。"""
+
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        r.headers["Cache-Control"] = ("public, max-age=31536000, immutable" if path.replace("\\", "/").startswith("assets/")
+                                      else "no-cache")
+        return r
+
+
 # 生产模式：直接托管前端构建产物
 _dist = ROOT / "frontend" / "dist"
 if _dist.exists():
-    app.mount("/", StaticFiles(directory=_dist, html=True), name="static")
+    app.mount("/", Frontend(directory=_dist, html=True), name="static")

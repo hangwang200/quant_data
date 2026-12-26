@@ -1,4 +1,4 @@
-import { isUs } from '../lib/market'
+import { byMarket } from '../lib/market'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Badge, Card, ErrorBox, Loading, PageHeader, Segmented, Stat } from '../components/ui'
@@ -84,7 +84,7 @@ export default function Overview() {
   return (
     <>
       <PageHeader eyebrow="Market Overview" title="市场总览"
-        desc={`${isUs ? '标普500、纳斯达克100 成分股' : '全 A 股'} · 数据截至 ${d.date}`} />
+        desc={`${byMarket({ cn: '全 A 股', hk: '港股通综合成分 + A+H 公司', us: '标普500、纳斯达克100 成分股' })} · 数据截至 ${d.date}`} />
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="上涨" value={d.stats.up?.toLocaleString()} tone="up" sub={`占比 ${pct(d.stats.up / d.stats.n * 100, 1)}`} />
@@ -136,9 +136,9 @@ export default function Overview() {
             ))}
           </div>
           <p className="mt-3 text-[12px] leading-relaxed text-faint">
-            {s.fear.source === 'vix' && <>{isUs ? 'VIX' : 'QVIX'} <b className="num text-text">{fmt(s.fear.vix, 1)}</b>，较 50 日均线 {pct(s.fear.vix_dev, 1, true)}。</>}
-            {s.fear.source === 'rv' && <>恐慌分项暂用沪深300 实际波动率（{fmt(s.fear.rv, 1)}%）代替：{s.fear.vix_asof ? `${isUs ? 'VIX' : 'QVIX'} 数据只到 ${s.fear.vix_asof}` : '没有恐慌指数数据'}。</>}
-            {s.fear.idx_dev != null && <>{isUs ? '标普500' : '沪深300'}较 125 日均线 {pct(s.fear.idx_dev, 1, true)}。</>}
+            {s.fear.source === 'vix' && <>{byMarket({ cn: 'QVIX', hk: '恒指波幅 VHSI', us: 'VIX' })} <b className="num text-text">{fmt(s.fear.vix, 1)}</b>，较 50 日均线 {pct(s.fear.vix_dev, 1, true)}。</>}
+            {s.fear.source === 'rv' && <>恐慌分项暂用{byMarket({ cn: '沪深300', hk: '恒生指数', us: '标普500' })} 实际波动率（{fmt(s.fear.rv, 1)}%）代替：{s.fear.vix_asof ? `${byMarket({ cn: 'QVIX', hk: '恒指波幅 VHSI', us: 'VIX' })} 数据只到 ${s.fear.vix_asof}` : '没有恐慌指数数据'}。</>}
+            {s.fear.idx_dev != null && <>{byMarket({ cn: '沪深300', hk: '恒生指数', us: '标普500' })}较 125 日均线 {pct(s.fear.idx_dev, 1, true)}。</>}
             六个分项等权平均；恐慌指数越高，该项分数越低。
           </p>
         </Card>

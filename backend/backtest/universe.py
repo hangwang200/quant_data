@@ -20,6 +20,9 @@ UNIVERSES = {
     "hs300": "沪深300（历史成分）",
     "zz500": "中证500（历史成分）",
     "core": "当前沪深300+中证500",
+    "cyb50": "创业板50（当前名单）",
+    "kc50": "科创50（当前名单）",
+    "ah": "A+H 公司（当前名单）",
 }
 NEUTRALIZE = {"industry": "行业", "size": "市值"}
 
@@ -49,36 +52,49 @@ US_UNIVERSES = {"all": "标普500+纳斯达克100（历史成分）", "spx": "�
                 "core": "当前标普500+纳斯达克100"}
 
 
-def _load_members():
-    df = query_df("SELECT index_code, date, code FROM index_member")
-    if df.empty:
-        return [], {}
+HK_UNIVERSES = {"all": "全部港股（港股通综合 + A+H，当前名单）", "hkc": "中证港股通综合（当前名单）",
+                "hkc100": "中证港股通中国100（当前名单）", "ah": "A+H 公司（当前名单）"}
+
+
+def _load_members() -> dict:
+    """{指数: ([快照日期], [成分股集合])}，按日期升序。"""
+    df = query_df("SELECT index_code, date, code FROM index_member ORDER BY index_code, date")
     df["date"] = pd.to_datetime(df.date).dt.date
-    snaps = {}
+    out: dict = {}
     for (i, d), g in df.groupby(["index_code", "date"]):
-        snaps.setdefault(d, {})[i] = set(g.code)
-    return sorted(snaps), snaps
+        dates, sets = out.setdefault(i, ([], []))
+        dates.append(d)
+        sets.append(set(g.code))
+    return out
+
+
+CURRENT_ONLY = {"cyb50", "kc50", "hkc", "hkc100"}   # 只有当前名单、没有历史成分的指数
 
 
 def universe_codes(universe: str, d: dt.date) -> set | None:
     """信号日 d 时的股票池；None 表示不限制。历史成分取 d 之前最近一次快照。"""
-    if market.current() == "us" and universe not in ("core", "spx", "ndx"):  # 其余一律按两个指数的历史成分
+    mkt = market.current()
+    if mkt == "us" and universe not in ("core", "spx", "ndx"):  # 其余一律按两个指数的历史成分
         universe = "us_all"
+    if mkt == "hk" and universe not in HK_UNIVERSES:
+        universe = "all"
     if universe in ("all", None, ""):
         return None
     if universe == "core":
         return _cached("core", 300, lambda: set(query_df("SELECT code FROM stock_basic WHERE in_universe").code))
-    if universe not in UNIVERSES and universe not in ("spx", "ndx", "us_all"):
+    if universe == "ah":
+        return _cached("ah", 300, lambda: set(query_df("SELECT DISTINCT code FROM ah_price").code))
+    if universe not in UNIVERSES and universe not in HK_UNIVERSES and universe not in ("spx", "ndx", "us_all"):
         raise ValueError(f"未知股票池: {universe}")
-    dates, snaps = _cached("members", 300, _load_members)
-    if not dates:
-        raise ValueError("缺少历史成分股数据，请先运行: python -m backend.cli members")
-    k = bisect.bisect_right(dates, d) - 1
-    snap = snaps[dates[max(k, 0)]]
-    idx = {"hs800": ("hs300", "zz500"), "us_all": ("spx", "ndx")}.get(universe, (universe,))
+    snaps = _cached("members", 300, _load_members)
     out = set()
-    for i in idx:
-        out |= snap.get(i, set())
+    for i in {"hs800": ("hs300", "zz500"), "us_all": ("spx", "ndx")}.get(universe, (universe,)):
+        dates, sets = snaps.get(i, ([], []))
+        if not dates:
+            raise ValueError(f"缺少 {i} 的成分股数据，请先更新成分股")
+        # 只有当前名单的指数固定用最新一份；各指数的快照日期不同，分别查找
+        k = len(dates) - 1 if i in CURRENT_ONLY else max(bisect.bisect_right(dates, d) - 1, 0)
+        out |= sets[k]
     return out
 
 

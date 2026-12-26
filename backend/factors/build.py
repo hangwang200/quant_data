@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from backend.db.conn import connect, log_etl
-from backend.market import VIX_CODE
+from backend.market import VIX_CODE, current
 
 log = logging.getLogger("factors")
 
@@ -42,8 +42,16 @@ FACTORS = {
     "turnover_20":    {"label": "20日平均换手", "group": "流动性", "unit": "%", "better": "low"},
     "amount_20":      {"label": "20日均成交额", "group": "流动性", "unit": "亿", "better": "high"},
     "amihud_20":      {"label": "非流动性 Amihud", "group": "流动性", "unit": "x", "better": "high"},
+    "ah_premium":     {"label": "AH 溢价率", "group": "估值", "unit": "%", "better": "low"},
     "float_mv":       {"label": "流通市值", "group": "规模", "unit": "亿", "better": "low"},
 }
+
+# A 股价 ÷ (H 股价 × 汇率) − 1。对方市场 7 天内没有成交的不算（长假最多停市约 7 天）
+AH_SQL = {
+    "cn": "CASE WHEN q.date - p.date <= 7 THEN (q.close / (p.other_close * r.hkdcny) - 1) * 100 END",
+    "hk": "CASE WHEN q.date - p.date <= 7 THEN (p.other_close / (q.close * r.hkdcny) - 1) * 100 END",
+}
+
 
 def narrow_factors(sql: str) -> str:
     """因子列存 32 位小数（约 7 位有效数字），表小约三分之一；价格、收益率、成交额仍为 64 位。
@@ -51,7 +59,10 @@ def narrow_factors(sql: str) -> str:
     head = "CREATE OR REPLACE TABLE factor_daily AS\n"
     assert head in sql
     cols = ", ".join(f"TRY_CAST({c} AS FLOAT) AS {c}" for c in FACTORS)
-    return sql.replace(head, f"{head}SELECT * REPLACE ({cols}) FROM (\n", 1).rstrip() + "\n) ORDER BY date, code"
+    ah = AH_SQL.get(current(), "NULL::DOUBLE")
+    return (sql.replace(head, f"{head}SELECT * REPLACE ({cols}) FROM (SELECT q.*, {ah} AS ah_premium FROM (\n", 1).rstrip()
+            + "\n) q ASOF LEFT JOIN ah_price p ON q.code = p.code AND q.date >= p.date "
+              "ASOF LEFT JOIN hkd_rate r ON q.date >= r.date) ORDER BY date, code")
 
 
 FACTOR_SQL = """
@@ -288,22 +299,48 @@ def _index_close(con, code: str) -> pd.DataFrame:
     return con.execute("SELECT date, close FROM index_daily WHERE code = ? ORDER BY date", [code]).df()
 
 
-def build_sentiment():
-    """重算市场情绪指数（依赖已建好的 factor_daily）。"""
+def drop_partial_days(b: pd.DataFrame, least: float = 0.8) -> pd.DataFrame:
+    """去掉末尾只更新了部分股票的交易日（如只更新中证500）：用它们算市场广度会失真。补齐后重建即恢复。"""
+    n = b.n.to_numpy(dtype=float)
+    k = len(n)
+    while k > 20 and n[k - 1] < least * np.median(n[max(0, k - 61):k - 1]):
+        k -= 1
+    if k < len(n):
+        log.warning("最近 %d 个交易日只更新了部分股票，未计入市场情绪", len(n) - k)
+    return b.iloc[:k]
+
+
+def market_sentiment(main: str, closes: dict[str, str], vix: str, members: bool = False):
+    """重算市场情绪指数（依赖已建好的 factor_daily）。main: 动量与波动率用的指数；closes: {列名: 指数代码}；
+    members: 只统计当月指数成分股。"""
     with connect(read_only=False) as con:
-        breadth = con.execute(BREADTH_SQL).df()
-        conc = con.execute(CONCENTRATION_SQL).df()
-        breadth = breadth.merge(conc, on="date", how="left")
-        sent = compute_sentiment(breadth, _index_close(con, "sh.000300"), _index_close(con, VIX_CODE["cn"]))
-        for name, code in (("hs300", "sh.000300"), ("zz500", "sh.000905")):
-            sent = sent.merge(_index_close(con, code).rename(columns={"close": name}), on="date", how="left")
-        con.register("_sent", sent)
-        con.execute("CREATE OR REPLACE TABLE market_sentiment AS SELECT * FROM _sent")
-        con.unregister("_sent")
+        fix = lambda q: q  # noqa: E731
+        if members:
+            con.execute("""CREATE OR REPLACE TEMP TABLE member_daily AS
+                SELECT f.* FROM factor_daily f
+                JOIN (SELECT DISTINCT code, date_trunc('month', date) AS mon FROM index_member) m
+                ON m.code = f.code AND m.mon = date_trunc('month', f.date)""")
+            fix = lambda q: q.replace("FROM factor_daily", "FROM member_daily")  # noqa: E731
+        breadth = con.execute(fix(BREADTH_SQL)).df()
+        if len(breadth):
+            breadth = drop_partial_days(breadth).merge(con.execute(fix(CONCENTRATION_SQL)).df(), on="date", how="left")
+            sent = compute_sentiment(breadth, _index_close(con, main), _index_close(con, vix))
+            for name, code in closes.items():
+                sent = sent.merge(_index_close(con, code).rename(columns={"close": name}), on="date", how="left")
+            con.register("_sent", sent)
+            con.execute("CREATE OR REPLACE TABLE market_sentiment AS SELECT * FROM _sent")
+            con.unregister("_sent")
+        else:  # 尚无数据或成分股记录
+            con.execute("CREATE OR REPLACE TABLE market_sentiment (date DATE, score DOUBLE, amt_top5 DOUBLE, "
+                        "above_ma20 DOUBLE, breadth DOUBLE, amount_yi DOUBLE)")
         # 因子截面 + 市场字段（同一日所有股票相同），供公式择时：如 mkt_amt_top5 < 40
         mf = ", ".join(f"m.{col} AS {name}" for name, col in MARKET_FIELDS.items())
         con.execute(f"CREATE OR REPLACE VIEW factor_view AS SELECT f.*, {mf} "
                     "FROM factor_daily f LEFT JOIN market_sentiment m USING (date)")
+
+
+def build_sentiment():
+    market_sentiment("sh.000300", {"hs300": "sh.000300", "zz500": "sh.000905"}, VIX_CODE["cn"])
 
 
 def build_all():

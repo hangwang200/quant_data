@@ -60,6 +60,8 @@ class BacktestParams:
 def _stamp(d: dt.date) -> float:
     if market.current() == "us":  # 美股无印花税
         return 0.0
+    if market.current() == "hk":  # 港股印花税买卖双向收取，这里按卖出一次性计 2 倍
+        return 0.002 if d >= dt.date(2023, 11, 17) or d < dt.date(2021, 8, 1) else 0.0026
     return 0.0005 if d >= STAMP_CUT else 0.001
 
 

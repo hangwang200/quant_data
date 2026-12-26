@@ -9,6 +9,9 @@ DB_PATH = Path(os.environ.get("QUANT_DB", DATA_DIR / "quant.duckdb"))
 # 美股（纳斯达克100）单独一个库，不与 A 股数据混放
 US_DB_PATH = Path(os.environ.get("QUANT_US_DB", DATA_DIR / "us.duckdb"))
 
+# 港股（中证港股通综合 + 全部 A+H 公司）单独一个库
+HK_DB_PATH = Path(os.environ.get("QUANT_HK_DB", DATA_DIR / "hk.duckdb"))
+
 # 关注列表与公司笔记（SQLite）：用户录入的内容，不随行情库重建或下载而覆盖
 USER_DB_PATH = Path(os.environ.get("QUANT_USER_DB", DATA_DIR / "user.db"))
 

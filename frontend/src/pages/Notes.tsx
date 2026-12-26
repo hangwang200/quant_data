@@ -4,7 +4,7 @@ import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from '../components
 import { Highlight, NoteForm, NoteItem, type Note } from '../components/Notes'
 import { StockSearch } from '../components/StockSearch'
 import { useFetch } from '../lib/hooks'
-import { isUs } from '../lib/market'
+import { byMarket } from '../lib/market'
 import { shortCode } from '../lib/format'
 import type { Row } from '../lib/api'
 
@@ -35,7 +35,7 @@ export default function Notes() {
           <input className="field min-w-56 flex-1 text-[13px]" placeholder="关键字，空格分隔表示同时包含" value={text} onChange={e => setText(e.target.value)} />
           <label className="flex items-center gap-1.5">记录日期<input type="date" className="field num" value={start} onChange={e => setStart(e.target.value)} /></label>
           <label className="flex items-center gap-1.5">至<input type="date" className="field num" value={end} onChange={e => setEnd(e.target.value)} /></label>
-          <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} />同时查{isUs ? ' A 股' : '美股'}</label>
+          <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} />同时查{byMarket({ cn: '港股、美股', hk: ' A 股、美股', us: ' A 股、港股' })}</label>
         </div>
         {error ? <div className="mt-3"><ErrorBox error={error} /></div> : !data ? <Loading /> : !data.length ? <Empty text={filtered ? '没有匹配的笔记' : '还没有笔记'} /> :
           data.map(n => (

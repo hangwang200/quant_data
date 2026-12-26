@@ -1,4 +1,4 @@
-import { isUs } from '../lib/market'
+import { byMarket } from '../lib/market'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Loading, PageHeader, Segmented, cx } from '../components/ui'
@@ -35,8 +35,8 @@ const TEMPLATES: { name: string; factors: FactorIn[] }[] = [
   { name: '反转+低换手', factors: [{ name: 'mom_5', weight: 1, direction: 'low' }, { name: 'turnover_20', weight: 1, direction: 'low' }] },
 ]
 
-const BENCH_NAME = isUs ? '标普500' : '沪深300'
-const UNIV_SHORT: Record<string, string> = { all: isUs ? '标普+纳指' : '全A', spx: '标普500', ndx: '纳指100', hs800: '300+500', hs300: '300', zz500: '500', core: isUs ? '当前成分' : '当前800' }
+const BENCH_NAME = byMarket({ cn: '沪深300', hk: '恒生指数', us: '标普500' })
+const UNIV_SHORT: Record<string, string> = { all: byMarket({ cn: '全A', hk: '全部港股', us: '标普+纳指' }), cyb50: '创业板50', kc50: '科创50', ah: 'A+H', hkc: '港股通综合', hkc100: '港股通中国100', spx: '标普500', ndx: '纳指100', hs800: '300+500', hs300: '300', zz500: '500', core: byMarket({ cn: '当前800', hk: '当前成分', us: '当前成分' }) }
 
 interface CompareItem { run_id: string; name: string; params: Row; metrics: Record<string, any>; series: Result['series']; yearly: Result['yearly'] }
 
@@ -235,7 +235,7 @@ export default function Backtest() {
   const [selected, setSelected] = useState<string[]>([])
   const [cmp, setCmp] = useState<CompareItem[] | null>(null)
   const [start, setStart] = useState('2015-01-01')
-  const [bench, setBench] = useState(isUs ? 'us.SPX' : 'sh.000300')
+  const [bench, setBench] = useState(byMarket({ cn: 'sh.000300', hk: 'hk.HSI', us: 'us.SPX' }))
   const [slip, setSlip] = useState(0.1)
   const [res, setRes] = useState<Result | null>(null)
   const [err, setErr] = useState<string | null>(null)

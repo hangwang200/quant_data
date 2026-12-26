@@ -1,4 +1,4 @@
-import { isUs } from '../lib/market'
+import { byMarket } from '../lib/market'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Badge, Button, Card, ErrorBox, Field, Loading, PageHeader } from '../components/ui'
@@ -68,7 +68,7 @@ export default function Screener() {
 
   return (
     <>
-      <PageHeader eyebrow="Screener" title="选股器" desc={`组合 ROE、PE、股息率、波动率、行业与自定义公式构建股票池（${isUs ? '标普500 + 纳斯达克100' : '全 A 股'}）；保存后可直接用于回测（每期按当时数据动态筛选）`} />
+      <PageHeader eyebrow="Screener" title="选股器" desc={`组合 ROE、PE、股息率、波动率、行业与自定义公式构建股票池（${byMarket({ cn: '全 A 股', hk: '港股通综合 + A+H', us: '标普500 + 纳斯达克100' })}）；保存后可直接用于回测（每期按当时数据动态筛选）`} />
       <div className="grid gap-4 xl:grid-cols-[380px_1fr]">
         <div className="space-y-4">
           <Card title="快速模板">

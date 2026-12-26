@@ -292,7 +292,7 @@ export default function Analysis() {
   const [sp, setSp] = useSearchParams()
   const tab = (sp.get('tab') as Tab) || 'board'
   const factor = sp.get('factor') || 'ep'
-  const [common, setCommon] = useState<Common>({ universe: 'all', start: '2015-01-01', freq: 'M', neutralize: [] })
+  const [common, setCommon] = useState<Common>({ universe: sp.get('universe') || 'all', start: '2015-01-01', freq: 'M', neutralize: [] })
   const set = (k: Record<string, string>) => setSp(p => { const n = new URLSearchParams(p); Object.entries(k).forEach(([a, b]) => n.set(a, b)); return n })
   return (
     <>

@@ -51,7 +51,7 @@ def _load(period, universe_only: bool) -> pd.DataFrame:
 def periods() -> list:
     """已补齐流动性字段的报告期（降序）。"""
     p = query_df("SELECT report_date, count(cash) n FROM fin_extra GROUP BY 1 HAVING count(cash) >= ? ORDER BY 1 DESC",
-                 [50 if market.current() == "us" else MIN_PERIOD_ROWS])
+                 [50 if market.current() != "cn" else MIN_PERIOD_ROWS])
     return [pd.Timestamp(x).date() for x in p.report_date]
 
 

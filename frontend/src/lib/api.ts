@@ -13,6 +13,8 @@ export interface Meta {
   factors: Record<string, FactorMeta>
   benchmarks: Record<string, string>
   universes: Record<string, string>
+  /** 最新交易日只更新了部分股票时给出 */
+  partial?: { date: string; n: number; full: number; full_date: string }
   neutralize: Record<string, string>
   etl: Row[]
 }

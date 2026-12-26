@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { isUs as marketIsUs, setMarket } from '../lib/market'
+import { byMarket, market, marketOf, setMarket } from '../lib/market'
 import { BalanceSheet } from '../components/BalanceSheet'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Badge, Card, ErrorBox, Loading, PageHeader } from '../components/ui'
@@ -153,7 +153,7 @@ function KChart({ rows }: { rows: Row[] }) {
 }
 
 export default function Stock() {
-  const { code = marketIsUs ? 'AAPL' : 'sh.600519' } = useParams()
+  const { code = byMarket({ cn: 'sh.600519', hk: 'hk.00700', us: 'AAPL' }) } = useParams()
   const nav = useNavigate()
   const [win, setWinRaw] = useState<Win>(loadWin)
   const setWin = (w: Win) => { setWinRaw(w); try { localStorage.setItem(WIN_KEY, JSON.stringify(w)) } catch { /* ignore */ } }
@@ -162,10 +162,10 @@ export default function Stock() {
   const last = data?.kline.length ? String(data.kline[data.kline.length - 1].date) : ''
   const kline = useMemo(() => (data ? inWin(data.kline, 'date', win, last) : []), [data, win, last])
 
-  const isUs = !/^(sh|sz|bj)\./.test(code)
+  const own = marketOf(code), isUs = own === 'us', isHk = own === 'hk'
   // 打开另一个市场的股票时切换市场，财报等接口才会读对应的库
-  useEffect(() => { if (isUs !== marketIsUs) setMarket(isUs ? 'us' : 'cn', `#/stock/${code}`) }, [isUs, code])
-  const search = <StockSearch us placeholder={marketIsUs ? '搜索美股代码或名称…' : '搜索 A 股或美股…'} onSelect={r => nav(`/stock/${r.code}`)} />
+  useEffect(() => { if (own !== market) setMarket(own, `#/stock/${code}`) }, [own, code])
+  const search = <StockSearch us placeholder={byMarket({ cn: '搜索 A 股、港股或美股…', hk: '搜索港股代码或名称…', us: '搜索美股代码或名称…' })} onSelect={r => nav(`/stock/${r.code}`)} />
   if (error) return <><PageHeader eyebrow="Stock" title="个股看板" right={search} /><ErrorBox error={error} /></>
   if (!data) return <Loading />
   const b = data.basic, s = data.snapshot ?? {}
@@ -182,7 +182,7 @@ export default function Stock() {
             <h2 className="text-[24px] font-bold">{b.name}</h2>
             <span className="num text-muted">{shortCode(b.code)}</span>
             {b.industry && <Badge tone="accent">{b.industry}</Badge>}
-            {b.universe_src && <Badge>{isUs ? `${b.universe_src.replace('spx', '标普500').replace('ndx', '纳斯达克100').replace('+', ' · ')}${b.in_universe ? '' : '（历史成分）'}` : b.universe_src === 'hs300' ? '沪深300' : '中证500'}</Badge>}
+            {b.universe_src && <Badge>{isHk ? `${b.universe_src.includes('hkc100') ? '港股通中国100 · ' : ''}港股通综合` : isUs ? `${b.universe_src.replace('spx', '标普500').replace('ndx', '纳斯达克100').replace('+', ' · ')}${b.in_universe ? '' : '（历史成分）'}` : b.universe_src === 'hs300' ? '沪深300' : '中证500'}</Badge>}
             {b.status === 0 && <Badge tone="warn">已退市 {b.out_date}</Badge>}
             {s.is_st === 1 && <Badge tone="up">ST</Badge>}
           </div>
@@ -203,7 +203,8 @@ export default function Stock() {
         <Metric label="营收同比" value={pct(s.revenue_yoy, 1, true)} />
         <Metric label="60日波动率" value={pct(s.vol_60, 1)} />
         <Metric label="股息率(TTM)" value={pct(s.dividend_yield, 2)} hint={s.payout_ratio != null ? `分红率 ${fmt(s.payout_ratio, 0)}%` : undefined} />
-        <Metric label={isUs ? '市值(美元)' : '流通市值'} value={`${fmt(s.float_mv, 0)}亿`} />
+        <Metric label={isUs ? '市值(美元)' : isHk ? '市值(港元)' : '流通市值'} value={`${fmt(s.float_mv, 0)}亿`} />
+        {s.ah_premium != null && <Metric label="AH 溢价率" value={pct(s.ah_premium, 1, true)} hint={s.ah_premium > 0 ? 'A 股比 H 股贵' : 'A 股比 H 股便宜'} />}
       </div>
 
       <div className="sticky top-0 z-10 -mx-1 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface/95 px-4 py-2.5 backdrop-blur">
@@ -218,7 +219,7 @@ export default function Stock() {
 
       <ValuationCard valuation={data.valuation} />
       <FinCharts code={code} />
-      <Card className="mt-4" title="资产负债结构"><BalanceSheet code={code} /></Card>
+      {!isHk && <Card className="mt-4" title="资产负债结构"><BalanceSheet code={code} /></Card>}
       <Card className="mt-4" title="分红记录"><Dividends code={code} win={win} last={last} /></Card>
       <Card className="mt-4" title="公司笔记"><NotesPanel key={code} code={code} /></Card>
     </>

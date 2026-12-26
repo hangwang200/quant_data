@@ -11,6 +11,7 @@ import sqlite3
 from contextlib import contextmanager
 
 from backend import config
+from backend.market import market_of
 
 # 建表之后新增的列：已有的 user.db 打开时补上
 _NEW_COLUMNS = {"val_manual_pb": "REAL",   # 按 PB 看时的手动估值分
@@ -36,10 +37,6 @@ CREATE TABLE IF NOT EXISTS note (
 );
 CREATE INDEX IF NOT EXISTS note_code ON note (code);
 """
-
-
-def market_of(code: str) -> str:
-    return "cn" if code.startswith(("sh.", "sz.", "bj.")) else "us"
 
 
 def _now() -> str:

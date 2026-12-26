@@ -79,7 +79,10 @@ def invalidate():
 
 
 def all_factors() -> dict[str, dict]:
-    return {**FACTORS, **custom_factors()}
+    out = {**FACTORS, **custom_factors()}
+    if market.current() == "hk":   # 溢价率越高，说明 H 股相对 A 股越便宜
+        out["ah_premium"] = FACTORS["ah_premium"] | {"better": "high"}
+    return out
 
 
 # ---------------- 解析与校验 ----------------

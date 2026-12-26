@@ -1,4 +1,4 @@
-"""Sync data/*.duckdb with a private Hugging Face dataset repo.
+"""Sync data/*.duckdb with the Hugging Face dataset repo (public: teaching demo data).
 
 Usage:
     python scripts/hf_data.py upload     # local -> HF

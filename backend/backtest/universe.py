@@ -166,7 +166,8 @@ def snapshot_columns(names, rules=None, expr: str | None = None) -> list[str]:
 
 
 def load_snapshots(dates, cols) -> dict:
-    df = query_df(f"SELECT code, date, {', '.join(cols)} FROM factor_view WHERE date IN (SELECT unnest(?::DATE[]))",
+    df = query_df(f"SELECT code, date, {', '.join(cols)} FROM factor_view "
+                  "WHERE date IN (SELECT unnest(?::DATE[])) ORDER BY date, code",   # 顺序固定，并列名次才不会每次不同
                   [list(dates)])
     df["date"] = pd.to_datetime(df["date"]).dt.date
     return {d: g for d, g in df.groupby("date")}

@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from backend import st_text
-from backend.db.conn import db_path, query_df
+from backend.db.conn import data_version, query_df
 from backend.fin_deciles import sector_of
 
 FEATURES = ["bps_pos", "ytd_profit", "annual_profit", "revenue_ok", "profit_up", "ocf_pos",
@@ -365,16 +365,18 @@ _cache: dict = {}
 
 
 def board() -> dict:
-    stamp = db_path().stat().st_mtime
+    # 只看用到的表：保存回测、刷新资产负债表等无关写入不触发重算
+    base = data_version("factor_daily", "financial_report", "st_hist_fin", "stock_basic")
+    stamp = base + data_version("st_fin", "st_notice", "st_forecast", "st_pledge", "st_text")
     if _cache.get("stamp") == stamp:
         return _cache["data"]
     latest = pd.to_datetime(query_df("SELECT max(date) d FROM factor_daily").d.iloc[0]).date()
     cur = features([latest])
     if cur.empty:
         raise ValueError("最新交易日没有 ST 股票数据")
-    if _cache.get("hist_date") != latest:
+    if _cache.get("hist_key") != base:
         h = history()
-        _cache.update(hist_date=latest, model=fit_logit(h[FEATURES].values.astype(float), h.removed.values),
+        _cache.update(hist_key=base, model=fit_logit(h[FEATURES].values.astype(float), h.removed.values),
                       calib=calibration(h), n_hist=len(h), base_rate=float(h.removed.mean() * 100))
     cur["prob"] = predict(_cache["model"], cur[FEATURES].values.astype(float)) * 100
 

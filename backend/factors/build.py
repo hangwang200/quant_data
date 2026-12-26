@@ -45,6 +45,15 @@ FACTORS = {
     "float_mv":       {"label": "流通市值", "group": "规模", "unit": "亿", "better": "low"},
 }
 
+def narrow_factors(sql: str) -> str:
+    """因子列存 32 位小数（约 7 位有效数字），表小约三分之一；价格、收益率、成交额仍为 64 位。
+    外层保持按日期、代码排序：查截面最快。超出 32 位范围的值记为空。"""
+    head = "CREATE OR REPLACE TABLE factor_daily AS\n"
+    assert head in sql
+    cols = ", ".join(f"TRY_CAST({c} AS FLOAT) AS {c}" for c in FACTORS)
+    return sql.replace(head, f"{head}SELECT * REPLACE ({cols}) FROM (\n", 1).rstrip() + "\n) ORDER BY date, code"
+
+
 FACTOR_SQL = """
 CREATE OR REPLACE TABLE factor_daily AS
 WITH fin_ttm AS (        -- TTM EPS = 当期累计 + 上年年报 - 上年同期累计
@@ -157,7 +166,6 @@ ASOF LEFT JOIN fin f ON t.code = f.code AND t.date >= f.effective_date
 ASOF LEFT JOIN div_cum c1 ON t.code = c1.code AND t.date >= c1.ex_date
 ASOF LEFT JOIN div_cum c0 ON t.code = c0.code AND t.date_1y >= c0.ex_date
 ASOF LEFT JOIN pay ON t.code = pay.code AND t.date >= pay.pay_date
-ORDER BY t.date, t.code
 """
 
 BREADTH_SQL = """
@@ -301,7 +309,7 @@ def build_sentiment():
 def build_all():
     with connect(read_only=False) as con:
         log.info("building factor_daily ...")
-        con.execute(FACTOR_SQL)
+        con.execute(narrow_factors(FACTOR_SQL))
         n = con.execute("SELECT count(*) FROM factor_daily").fetchone()[0]
     build_sentiment()
     log_etl("factors", "ok", f"{n} rows")

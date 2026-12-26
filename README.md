@@ -48,7 +48,7 @@ cd frontend && npm install && npm run dev      # 打开 http://localhost:5173
 | 历史成分股（每月末快照）、历史 ST、退市股换手率 | Baostock | 较慢，按月更新即可 |
 
 所有数据写入 `data/quant.duckdb`（DuckDB 单文件，约 4 GB）。该文件**不进 Git**（已在 `.gitignore` 中排除），
-数据库快照存放在 Hugging Face 私有 Dataset 仓库 `zsm2245/quant_data`：
+数据库快照存放在 Hugging Face **公开** Dataset 仓库 `zsm2245/quant_data`（教学演示用，任何人可下载）：
 
 ```bash
 # 首次登录（需 Write 权限的 token：https://huggingface.co/settings/tokens）
@@ -117,6 +117,20 @@ A 股、美股各自显示，数据都存在 `data/user.db`（SQLite，不进 Gi
 - **关注**：在个股看板、选股器或关注看板里添加，可自定义标签。
 - **四象限**：横轴估值（便宜 / 贵），纵轴生意模式（坏 / 好），以 50 分为界。两个分数先自动计算，可手动覆盖；口径见 `backend/watch_board.py` 顶部说明。
 - **笔记**：自动记录创建和修改时间；「公司笔记」页按关键字（正文、公司名、代码、标签）和日期查找。
+
+## 性能与分工
+
+| 工具 | 用在哪里 |
+|---|---|
+| DuckDB | 存储、筛选取数、关联，以及用一条 SQL 生成因子宽表 |
+| Polars | 数据取到内存后的大表计算（几十万行以上），目前用于指标分层的逐月取最新财报 |
+| pandas / numpy | 小表、回归、回测逐日模拟、对接 AkShare |
+
+- **数据库连接**：读查询共用一个只读连接，空闲 5 秒自动释放；写入时单独打开。命令行更新可以和网站同时运行。
+  其他程序（Jupyter、VS Code 插件）打开数据库仍会占用文件，更新前请关闭。取数统一用 `query_df` / `connect`，不要自己 `duckdb.connect`。
+- **小数精度**：因子列存 32 位（约 7 位有效数字），价格、收益率、成交额为 64 位；`query_df` 会转回 64 位再返回。
+- **缓存**：ST、可转债、指标分层按所用的表是否更新来判断（`data_version`），无关写入不会触发重算。
+- **数据库瘦身**：反复重建表会留下空闲空间，可用 `COPY FROM DATABASE` 写入新文件来回收。
 
 ## 目录
 

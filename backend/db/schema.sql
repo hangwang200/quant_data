@@ -88,6 +88,12 @@ CREATE TABLE IF NOT EXISTS etl_log (
     updated_at TIMESTAMP DEFAULT current_timestamp
 );
 
+-- 各表最近一次写入时间（upsert_df 维护），看板据此判断缓存是否过期
+CREATE TABLE IF NOT EXISTS table_version (
+    name       VARCHAR PRIMARY KEY,
+    updated_at TIMESTAMP
+);
+
 -- Phase 2：历史成分股快照（每月末），回测按信号日取最近一次快照
 CREATE TABLE IF NOT EXISTS index_member (
     index_code VARCHAR,   -- hs300 / zz500

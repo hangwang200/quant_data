@@ -7,7 +7,8 @@
 
 ```bash
 # 1. 后端依赖
-pip install -r requirements.txt
+uv venv                                # 首次：创建 .venv（已有则跳过）
+uv pip install -r requirements.txt
 
 # 2. 拉取数据（首次全 A 股约 1–1.5 小时；之后每日增量约 5–6 分钟：行情用全市场快照约 1 分钟 + 因子重建约 3 分钟）
 python -m backend.cli etl --with-st     # 首次：含历史 ST、退市股股本、历史成分股

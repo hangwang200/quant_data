@@ -3,14 +3,14 @@ import { Badge, Button, cx } from './ui'
 import { api } from '../lib/api'
 import { useFetch } from '../lib/hooks'
 
-export interface WatchItem { code: string; tags: string[]; val_manual: number | null; biz_manual: number | null; created_at: string }
+export interface WatchItem { code: string; tags: string[]; val_metric: 'pe_ttm' | 'pb' | null; val_manual: number | null; val_manual_pb: number | null; biz_manual: number | null; created_at: string }
 
-export const saveWatch = (code: string, changes: Partial<Pick<WatchItem, 'tags' | 'val_manual' | 'biz_manual'>>) =>
+export const saveWatch = (code: string, changes: Partial<Omit<WatchItem, 'code' | 'created_at'>>) =>
   api.put<WatchItem>(`/api/watch/${code}`, changes)
 
 /** 取消关注会丢失标签和手动打分，有内容时先确认。返回是否已取消 */
 export async function removeWatch(w: WatchItem, name: string) {
-  const has = [w.tags.length && '标签', (w.val_manual != null || w.biz_manual != null) && '手动打分'].filter(Boolean).join('和')
+  const has = [w.tags.length && '标签', [w.val_manual, w.val_manual_pb, w.biz_manual].some(v => v != null) && '手动打分'].filter(Boolean).join('和')
   if (has && !window.confirm(`取消关注「${name}」会删除它的${has}（笔记保留），确定吗？`)) return false
   await api.del(`/api/watch/${w.code}`)
   return true

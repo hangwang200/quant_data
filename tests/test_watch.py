@@ -68,6 +68,29 @@ def test_watch_partial_update_and_board(client):
     assert client.get("/api/watch").json() == []
 
 
+def test_pe_and_pb_scores_kept_separately(client):
+    u = "/api/watch/sh.600001"
+    client.put(u, json={"val_manual": 30})
+    client.put(u, json={"val_metric": "pb"})
+    client.put(u, json={"val_manual_pb": 70})
+    r = client.get("/api/watch/board").json()["rows"][0]
+    assert (r["val_metric"], r["val_manual"], r["val_manual_pb"]) == ("pb", 30, 70)
+    assert client.put(u, json={"val_metric": None}).json()["val_manual_pb"] == 70  # 改回跟随看板，分数保留
+    assert client.put(u, json={"val_metric": "ps"}).status_code == 422
+
+
+def test_old_user_db_is_upgraded_without_losing_scores(client):
+    import sqlite3
+    con = sqlite3.connect(config.USER_DB_PATH)
+    con.execute("CREATE TABLE watch (code TEXT PRIMARY KEY, market TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]', "
+                "val_manual REAL, biz_manual REAL, created_at TEXT NOT NULL)")
+    con.execute("INSERT INTO watch VALUES ('sh.600001', 'cn', '[\"a\"]', 20, 84, '2026-12-25 14:18:46')")
+    con.commit()
+    con.close()
+    r = user_store.list_watch("cn")[0]
+    assert (r["tags"], r["val_manual"], r["biz_manual"], r["val_manual_pb"], r["val_metric"]) == (["a"], 20, 84, None, None)
+
+
 def test_market_isolated(client):
     user_store.save_watch("AAPL", {})
     user_store.save_watch("sh.600001", {})

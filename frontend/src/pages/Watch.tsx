@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { EChartsOption } from 'echarts'
 import { Badge, Button, Card, Empty, ErrorBox, Loading, PageHeader, Segmented, cx } from '../components/ui'
@@ -28,17 +28,19 @@ const QUADS: { key: Quad; label: string }[] = [
   { key: 'cheap_good', label: '便宜 · 好生意' }, { key: 'rich_good', label: '贵 · 好生意' },
   { key: 'cheap_bad', label: '便宜 · 差生意' }, { key: 'rich_bad', label: '贵 · 差生意' },
 ]
-/** 图上用的最终分数：手动分优先 */
-interface Scored extends Omit<Item, 'val'> { val: number | null; used: Metric | null; val_auto: number | null; biz: number | null; quad: Quad | null }
+/** 图上用的最终分数：手动分优先。metric 是这家公司实际选用的指标，val_man 是该指标下的手动分 */
+interface Scored extends Omit<Item, 'val'> { val: number | null; val_man: number | null; metric: Metric; used: Metric | null; val_auto: number | null; biz: number | null; quad: Quad | null }
 
-function score(r: Item, basis: Basis, metric: Metric): Scored {
+function score(r: Item, basis: Basis, boardMetric: Metric): Scored {
+  const metric = r.val_metric ?? boardMetric
+  const val_man = metric === 'pb' ? r.val_manual_pb : r.val_manual
   const valid = (m: Metric) => { const v = r[m]; return v != null && v > 0 }
   // 选 PE 但公司亏损时改用 PB；选 PB 时不替换
   const used = valid(metric) ? metric : metric === 'pe_ttm' && valid('pb') ? 'pb' : null
   const val_auto = used && r.val[used][basis]
-  const val = r.val_manual ?? val_auto, biz = r.biz_manual ?? r.biz_auto
+  const val = val_man ?? val_auto, biz = r.biz_manual ?? r.biz_auto
   const quad = val == null || biz == null ? null : `${val < 50 ? 'cheap' : 'rich'}_${biz >= 50 ? 'good' : 'bad'}` as Quad
-  return { ...r, val, used, val_auto, biz, quad }
+  return { ...r, val, val_man, metric, used, val_auto, biz, quad }
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]!))
@@ -86,7 +88,7 @@ function Quadrant({ rows, sel, onSelect }: { rows: Scored[]; sel: string | null;
         formatter: (p: any) => {
           const r: Scored | undefined = rows.find(x => x.code === p.data?.code)
           if (!r) return ''
-          return `<b>${esc(r.name)}</b> ${shortCode(r.code)}<br/>估值 ${fmt(r.val, 0)}${r.val_manual != null ? '（手动）' : ''} · 生意模式 ${fmt(r.biz, 0)}${r.biz_manual != null ? '（手动）' : ''}`
+          return `<b>${esc(r.name)}</b> ${shortCode(r.code)}<br/>估值 ${fmt(r.val, 0)}${r.val_man != null ? '（手动）' : ''} · 生意模式 ${fmt(r.biz, 0)}${r.biz_manual != null ? '（手动）' : ''}`
             + `<br/>PE ${fmt(r.pe_ttm, 1)} · PB ${fmt(r.pb, 2)} · ROE ${pct(r.roe_ann, 1)}${r.tags.length ? `<br/>${esc(r.tags.join(' / '))}` : ''}`
         },
       },
@@ -95,7 +97,7 @@ function Quadrant({ rows, sel, onSelect }: { rows: Scored[]; sel: string | null;
       series: [{
         type: 'scatter',
         data: rows.map(r => {
-          const manual = r.val_manual != null || r.biz_manual != null, on = r.code === sel
+          const manual = r.val_man != null || r.biz_manual != null, on = r.code === sel
           return {
             name: dotName(r), code: r.code, label: { position: sides.get(r.code) }, value: [r.val!, r.biz!], symbolSize: on ? 18 : 12,
             itemStyle: { color: manual ? c.surface : c.accent, borderColor: on ? c.text : c.accent, borderWidth: on || manual ? 2.5 : 0 },
@@ -115,16 +117,23 @@ function Quadrant({ rows, sel, onSelect }: { rows: Scored[]; sel: string | null;
 }
 
 function ScoreSlider({ label, ends, auto, manual, onSave }: {
-  label: string; ends: [string, string]; auto: number | null; manual: number | null; onSave: (v: number | null) => void
+  label: string; ends: [string, string]; auto: number | null; manual: number | null; onSave: (v: number | null) => Promise<boolean>
 }) {
+  // 松手后继续显示拖到的值，不等重新加载；保存失败才退回
   const [drag, setDrag] = useState<number | null>(null)
+  const sent = useRef<number | null>(manual)
   const v = drag ?? manual ?? auto
-  const commit = () => { if (drag != null) { if (drag !== manual) onSave(drag); setDrag(null) } }
+  const commit = async () => {
+    if (drag == null || drag === sent.current) return
+    sent.current = drag
+    if (!await onSave(drag)) { sent.current = manual; setDrag(null) }
+  }
+  const restore = () => { sent.current = null; setDrag(null); onSave(null) }
   return (
     <div>
       <div className="flex items-center justify-between text-[13px]">
         <span className="font-medium">{label} <span className="num">{v == null ? '—' : Math.round(v)}</span></span>
-        {manual != null ? <button className="cursor-pointer text-[12px] text-accent-text hover:underline" onClick={() => onSave(null)}>恢复自动分{auto != null ? `（${Math.round(auto)}）` : ''}</button>
+        {manual != null ? <button className="cursor-pointer text-[12px] text-accent-text hover:underline" onClick={restore}>恢复自动分{auto != null ? `（${Math.round(auto)}）` : ''}</button>
           : <span className="text-[12px] text-faint">{auto == null ? '无自动分，拖动打分' : '自动分，拖动可改'}</span>}
       </div>
       <div className="mt-1 flex items-center gap-2 text-[12px] text-faint">{ends[0]}
@@ -134,9 +143,9 @@ function ScoreSlider({ label, ends, auto, manual, onSave }: {
   )
 }
 
-function Detail({ r, parts, allTags, basisText, metric, onSave, onRemove, onNote }: {
-  r: Scored; parts: Record<string, string>; allTags: string[]; basisText: string; metric: Metric
-  onSave: (ch: Parameters<typeof saveWatch>[1]) => void; onRemove: () => void; onNote: () => void
+function Detail({ r, parts, allTags, basisText, boardMetric, onSave, onRemove, onNote }: {
+  r: Scored; parts: Record<string, string>; allTags: string[]; basisText: string; boardMetric: Metric
+  onSave: (ch: Parameters<typeof saveWatch>[1]) => Promise<boolean>; onRemove: () => void; onNote: () => void
 }) {
   const nav = useNavigate()
   return (
@@ -149,8 +158,16 @@ function Detail({ r, parts, allTags, basisText, metric, onSave, onRemove, onNote
         <div className="flex shrink-0 gap-1"><Button variant="ghost" onClick={() => nav(`/stock/${r.code}`)}>个股看板</Button><Button variant="danger" onClick={onRemove}>取消关注</Button></div>
       </div>
       <TagEditor key={r.code} tags={r.tags} suggestions={allTags} onChange={tags => onSave({ tags })} />
-      <ScoreSlider key={`${r.code}-v`} label="估值" ends={['便宜', '贵']} auto={r.val_auto} manual={r.val_manual} onSave={v => onSave({ val_manual: v })} />
-      <div className="-mt-3 text-[12px] text-faint">{r.used ? `按 ${METRIC[r.used]}${r.used !== metric ? '（当前亏损，PE 无效）' : ''} ${basisText}` : metric === 'pb' ? '净资产为负或缺数据，PB 无效' : '当前 PE、PB 都无效'}{r.val_manual != null && '；手动分不随 PE / PB 切换'}</div>
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2 text-[13px]"><span className="text-muted">这家公司的估值看</span>
+          <Segmented value={r.val_metric ?? 'board'} onChange={v => onSave({ val_metric: v === 'board' ? null : v })}
+            options={[{ value: 'board', label: `跟随看板（${boardMetric === 'pb' ? 'PB' : 'PE'}）` }, { value: 'pe_ttm', label: 'PE' }, { value: 'pb', label: 'PB' }]} /></div>
+        <ScoreSlider key={`${r.code}-${r.metric}`} label={`估值（${r.metric === 'pb' ? 'PB' : 'PE'}）`} ends={['便宜', '贵']} auto={r.val_auto} manual={r.val_man}
+          onSave={v => onSave(r.metric === 'pb' ? { val_manual_pb: v } : { val_manual: v })} />
+        <div className="text-[12px] text-faint">
+          {r.used ? `自动分按 ${METRIC[r.used]}${r.used !== r.metric ? '（当前亏损，PE 无效）' : ''} ${basisText}` : r.metric === 'pb' ? '净资产为负或缺数据，PB 无效' : '当前 PE、PB 都无效'}；PE、PB 的手动分分别保存
+        </div>
+      </div>
       <ScoreSlider key={`${r.code}-b`} label="生意模式" ends={['坏', '好']} auto={r.biz_auto} manual={r.biz_manual} onSave={v => onSave({ biz_manual: v })} />
       <table className="-mt-2 w-full text-[12px]">
         <tbody>
@@ -193,7 +210,7 @@ export default function Watch() {
   const cur = scored.find(r => r.code === sel)
   const act = async (f: () => Promise<unknown>) => {
     setErr(null)
-    try { await f(); reload() } catch (e) { setErr((e as Error).message) }
+    try { await f(); reload(); return true } catch (e) { setErr((e as Error).message); return false }
   }
   const basisText = basis === 'self' ? `近 ${years} 年自身分位` : '全市场分位'
 
@@ -201,7 +218,7 @@ export default function Watch() {
     { key: 'name', label: '股票', render: r => <div><div className="font-medium">{r.name}</div><div className="text-[11px] text-faint">{shortCode(r.code)}</div></div> },
     { key: 'tags', label: '标签', sortable: false, render: r => <span className="flex flex-wrap gap-1">{r.tags.map((t: string) => <Badge key={t} tone="accent">{t}</Badge>)}</span> },
     { key: 'quad', label: '象限', render: r => QUADS.find(x => x.key === r.quad)?.label ?? '缺数据' },
-    { key: 'val', label: '估值分', align: 'right', render: r => <>{fmt(r.val, 0)}<span className="text-faint">{r.val_manual != null ? ' 手动' : r.used && r.used !== metric ? ' PB' : ''}</span></> },
+    { key: 'val', label: '估值分', align: 'right', render: r => <>{fmt(r.val, 0)}<span className="text-faint">{`${r.used && r.used !== metric ? (r.used === 'pb' ? ' PB' : ' PE') : ''}${r.val_man != null ? ' 手动' : ''}`}</span></> },
     { key: 'biz', label: '生意分', align: 'right', render: r => <>{fmt(r.biz, 0)}{r.biz_manual != null && <span className="text-faint"> 手动</span>}</> },
     { key: 'close', label: '收盘价', align: 'right', render: r => fmt(r.close) },
     { key: 'pct_chg', label: '涨跌幅', align: 'right', render: r => <span className={trendClass(r.pct_chg)}>{pct(r.pct_chg, 2, true)}</span> },
@@ -248,11 +265,11 @@ export default function Watch() {
                 </div>
               )}
               <p className="mt-3 text-[12px] leading-relaxed text-faint">
-                估值分：{METRIC[metric]} 的{basisText}{metric === 'pe_ttm' ? '，亏损时改用 PB' : ''}。生意模式分：最近 5 份年报的 ROE、最差年 ROE、毛利率、现金流 ÷ 净利润在同市场内分位的平均，金融业只看 ROE 两项。
+                估值分：{METRIC[metric]} 的{basisText}{metric === 'pe_ttm' ? '，亏损时改用 PB' : ''}；在公司详情里单独选了 PE 或 PB 的以该选择为准。生意模式分：最近 5 份年报的 ROE、最差年 ROE、毛利率、现金流 ÷ 净利润在同市场内分位的平均，金融业只看 ROE 两项。
                 自动分只反映财务结果，不含竞争格局等判断，建议按自己的看法手动调整。
               </p>
             </Card>
-            <Card>{cur ? <Detail r={cur} parts={data.biz_parts} allTags={allTags} basisText={basisText} metric={metric} onSave={ch => act(() => saveWatch(cur.code, ch))}
+            <Card>{cur ? <Detail r={cur} parts={data.biz_parts} allTags={allTags} basisText={basisText} boardMetric={metric} onSave={ch => act(() => saveWatch(cur.code, ch))}
               onRemove={() => act(async () => { if (await removeWatch(cur, cur.name)) setSel(null) })} onNote={reload} /> : <Empty text="点击图中的圆点或下方表格查看公司" />}</Card>
           </div>
           <Card className="mt-4" title={`关注列表 · ${rows.length} 家`}><DataTable cols={cols} rows={rows} onRowClick={r => setSel(r.code)} /></Card>

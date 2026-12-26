@@ -1,7 +1,7 @@
 """关注列表与公司笔记接口。"""
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, StringConstraints
@@ -25,6 +25,8 @@ def _check_code(code: str) -> None:
 class WatchReq(BaseModel):
     tags: list[Tag] | None = Field(None, max_length=20)
     val_manual: Score | None = None
+    val_manual_pb: Score | None = None
+    val_metric: Literal["pe_ttm", "pb"] | None = None
     biz_manual: Score | None = None
 
 

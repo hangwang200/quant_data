@@ -12,12 +12,17 @@ from contextlib import contextmanager
 
 from backend import config
 
+# 建表之后新增的列：已有的 user.db 打开时补上
+_NEW_COLUMNS = {"val_manual_pb": "REAL",   # 按 PB 看时的手动估值分
+                "val_metric": "TEXT"}      # 这家公司固定用 pe_ttm / pb；空 = 跟随看板
+WATCH_FIELDS = ("tags", "val_manual", "val_manual_pb", "val_metric", "biz_manual")
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS watch (
     code       TEXT PRIMARY KEY,
     market     TEXT NOT NULL,
     tags       TEXT NOT NULL DEFAULT '[]',   -- JSON 字符串数组
-    val_manual REAL,                         -- 手动估值分 0 便宜 - 100 贵；空 = 用自动分
+    val_manual REAL,                         -- 按 PE 看时的手动估值分 0 便宜 - 100 贵；空 = 用自动分
     biz_manual REAL,                         -- 手动生意模式分 0 坏 - 100 好；空 = 用自动分
     created_at TEXT NOT NULL
 );
@@ -47,6 +52,10 @@ def _connect():
     con.row_factory = sqlite3.Row
     try:
         con.executescript(_SCHEMA)
+        have = {r["name"] for r in con.execute("PRAGMA table_info(watch)")}
+        for col, typ in _NEW_COLUMNS.items():
+            if col not in have:
+                con.execute(f"ALTER TABLE watch ADD COLUMN {col} {typ}")
         with con:  # 正常结束提交，出错回滚
             yield con
     finally:
@@ -70,14 +79,14 @@ def list_watch(market: str | None = None) -> list[dict]:
 
 
 def save_watch(code: str, changes: dict) -> dict:
-    """加关注；已关注时只更新 changes 里出现的字段（tags / val_manual / biz_manual）。"""
-    fields = {k: changes[k] for k in ("tags", "val_manual", "biz_manual") if k in changes}
+    """加关注；已关注时只更新 changes 里出现的字段（见 WATCH_FIELDS）。"""
+    fields = {k: changes[k] for k in WATCH_FIELDS if k in changes}
     if "tags" in fields:
         fields["tags"] = json.dumps(clean_tags(fields["tags"] or []), ensure_ascii=False)
     with _connect() as con:
         con.execute("INSERT OR IGNORE INTO watch (code, market, created_at) VALUES (?, ?, ?)",
                     [code, market_of(code), _now()])
-        for k, v in fields.items():  # k 只会是上面三个固定列名
+        for k, v in fields.items():  # k 只会是 WATCH_FIELDS 里的固定列名
             con.execute(f"UPDATE watch SET {k} = ? WHERE code = ?", [v, code])
         return _watch_row(con.execute("SELECT * FROM watch WHERE code = ?", [code]).fetchone())
 

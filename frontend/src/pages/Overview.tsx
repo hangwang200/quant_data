@@ -20,13 +20,14 @@ interface Overview {
     score: number
     components: Record<string, number | null>
     history: Record<'prev' | 'week' | 'month' | 'year', { date: string; score: number } | null>
+    fear: { source: 'vix' | 'rv' | null; vix_asof: string | null; vix: number | null; vix_dev: number | null; rv: number | null; idx_dev: number | null }
     timeline: { dates: string[]; scores: number[] }
   }
   indices: { code: string; name: string; close: number; pct_chg: number | null; dates: string[]; values: number[] }[]
 }
 
 const COMP_LABEL: Record<string, string> = {
-  breadth: '上涨家数占比', above_ma20: '站上20日均线', high_low: '新高/新低', volume: '成交活跃度', momentum: '指数动量',
+  breadth: '上涨家数占比', above_ma20: '站上20日均线', high_low: '新高/新低', volume: '成交活跃度', momentum: '指数偏离均线', fear: '恐慌指数(反向)',
 }
 
 function Spark({ values, up }: { values: number[]; up: boolean }) {
@@ -83,7 +84,7 @@ export default function Overview() {
   return (
     <>
       <PageHeader eyebrow="Market Overview" title="市场总览"
-        desc={`${isUs ? '纳斯达克100 成分股' : '全 A 股'} · 数据截至 ${d.date}`} />
+        desc={`${isUs ? '标普500、纳斯达克100 成分股' : '全 A 股'} · 数据截至 ${d.date}`} />
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="上涨" value={d.stats.up?.toLocaleString()} tone="up" sub={`占比 ${pct(d.stats.up / d.stats.n * 100, 1)}`} />
@@ -134,6 +135,12 @@ export default function Overview() {
               </div>
             ))}
           </div>
+          <p className="mt-3 text-[12px] leading-relaxed text-faint">
+            {s.fear.source === 'vix' && <>{isUs ? 'VIX' : 'QVIX'} <b className="num text-text">{fmt(s.fear.vix, 1)}</b>，较 50 日均线 {pct(s.fear.vix_dev, 1, true)}。</>}
+            {s.fear.source === 'rv' && <>恐慌分项暂用沪深300 实际波动率（{fmt(s.fear.rv, 1)}%）代替：{s.fear.vix_asof ? `${isUs ? 'VIX' : 'QVIX'} 数据只到 ${s.fear.vix_asof}` : '没有恐慌指数数据'}。</>}
+            {s.fear.idx_dev != null && <>{isUs ? '标普500' : '沪深300'}较 125 日均线 {pct(s.fear.idx_dev, 1, true)}。</>}
+            六个分项等权平均；恐慌指数越高，该项分数越低。
+          </p>
         </Card>
 
         <div className="grid gap-3">

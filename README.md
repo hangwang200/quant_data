@@ -34,7 +34,7 @@ cd frontend && npm install && npm run dev      # 打开 http://localhost:5173
 | `python -m backend.cli st` / `shares` / `members` / `dividends` | 历史 ST / 退市股流通股本 / 历史成分股 / 分红送配 |
 | `python -m backend.cli financials --date 2024-12-31` | 下载指定报告期财报（可多次 `--date`） |
 | `python -m backend.cli factors` | 仅重建因子表和情绪指数 |
-| `python -m backend.cli us` | 美股纳斯达克100：历史成分股、行情、财报、因子，写入 `data/us.duckdb`（约 10 分钟） |
+| `python -m backend.cli us` | 美股（标普500 + 纳斯达克100）：历史成分股、行情、财报、因子，写入 `data/us.duckdb`（首次约 25 分钟；`--codes V,MA` 只重取指定代码，`--full` 全部重取） |
 | `python -m pytest tests` | 运行测试（使用临时数据库，不影响本地数据） |
 
 ## 数据源
@@ -83,7 +83,9 @@ Windows 下 DuckDB 打开文件时会加独占锁，否则上传会报 `Permissi
   （函数：ma / ema / ts_rank / ts_zscore / ts_max / ts_min / ts_std / diff / lag / pct_change / where）。
   市场字段也以 `mkt_` 前缀注入个股截面，可在选股/回测公式中择时，如 `where(mkt_amt_top5 < 40, rank(ep), 1 / 0)`。
 - **时间窗口**：总览、回测、策略对比、因子分析的图表都支持 3 月～全部及自定义区间；净值类曲线按窗口起点重新归一。
-- **市场情绪指数**：上涨家数占比、站上 20 日均线比例、60 日新高/新低比、成交活跃度分位、沪深300 动量分位，等权合成 0–100。
+- **市场情绪指数**：上涨家数占比、站上 20 日均线比例、60 日新高/新低比、成交活跃度分位、指数偏离 125 日均线的分位、
+  恐慌指数偏离 50 日均线的分位（反向），六项等权合成 0–100。恐慌指数美股用 VIX（CBOE），A 股用 50ETF 期权 QVIX（optbbs）；
+  QVIX 缺失的日期改用沪深300 实际波动率（指数加权，半衰期 10 日）。只更新这部分：`python -m backend.cli vix`。
 
 ## 已知限制
 
@@ -92,17 +94,29 @@ Windows 下 DuckDB 打开文件时会加独占锁，否则上传会报 `Permissi
 - 分红数据按报告期归属年度；个别"一年多次分红 + 送转"的情况每股口径可能有偏差。
 - 东方财富利润表不含研发费用；ROE 为报告期累计值按季度年化。
 
-## 美股（纳斯达克100）
+## 美股（标普500 + 纳斯达克100）
 
-侧栏切换「A 股 / 美股纳指100」，各页面共用。前端用请求头 `X-Market: us` 让后端改读 `data/us.duckdb`。
+侧栏切换「A 股 / 美股」，各页面共用。前端用请求头 `X-Market: us` 让后端改读 `data/us.duckdb`。
 
-- 成分股变动来自 [jmccarrell/n100tickers](https://github.com/jmccarrell/n100tickers)，行情来自新浪，财报与行业来自东方财富。
+- 成分股变动来自 [fja05680/sp500](https://github.com/fja05680/sp500) 和 [jmccarrell/n100tickers](https://github.com/jmccarrell/n100tickers)，行情来自新浪，财报与行业来自东方财富。
+- 股票池可选两个指数合并、标普500、纳斯达克100 或当前成分；基准可选标普500、纳斯达克100。Beta 和市场情绪以标普500 为准。
+- 公司改代码前后的行情按改名日期拼接（如 FB → META）；少数旧代码在新浪已取不到，这些公司只有改名后的行情（如 BKNG、RTX、SPGI）。
+- 银行、保险没有毛利率；东方财富把部分地产、资管公司归在保险类报表里，同样没有毛利率。
 - 财季归到最近的自然季末，流量科目按自然年累计；EPS 为当前股本口径。
-- 部分退市公司取不到行情或财报（2015 年成分股约 87% 有行情、46% 有 PE），存在幸存者偏差。
+- 部分退市公司取不到行情或财报（标普500：2015 年成分股约 89% 有行情、68% 有 PB，2020 年 98% / 81%，当前 100% / 93%），存在幸存者偏差。
 - 市值 = 股价 × (净利润 / 摊薄 EPS)，为估算值；非美元报告的公司（人民币、欧元、卢布）按外管局中间价折成美元：流量科目用期间均值，时点科目用期末值；同比、ROE 等比率按报告币种计算。PDD、JD、NTES、BIDU、TCOM 的每股数据按 ADS 比例换算。
 - 指标分层只有「利润收入增速差」可算，其余四项缺其他应付款、应交税费等科目。
 - 分拆（如 eBay 分拆 PayPal）未做复权；数据源漏记的拆股在 `backend/etl/us.py` 中手工修正。
 - 基准为价格指数（不含股息）。
+
+## 关注看板与公司笔记
+
+A 股、美股各自显示，数据都存在 `data/user.db`（SQLite，不进 Git）。它与行情库分开，重建或下载行情库不会影响它；
+**`hf_data.py` 不会上传这个文件，换机器时需自行复制。**
+
+- **关注**：在个股看板、选股器或关注看板里添加，可自定义标签。
+- **四象限**：横轴估值（便宜 / 贵），纵轴生意模式（坏 / 好），以 50 分为界。两个分数先自动计算，可手动覆盖；口径见 `backend/watch_board.py` 顶部说明。
+- **笔记**：自动记录创建和修改时间；「公司笔记」页按关键字（正文、公司名、代码、标签）和日期查找。
 
 ## 目录
 
@@ -114,11 +128,12 @@ backend/
   analysis.py   因子分析（IC/IR、分层、相关性、看板）
   formula.py    公式因子（安全表达式解析与截面求值）
   screener.py   选股规则
-  api/main.py   FastAPI
+  user_store.py 关注列表与笔记的存取（data/user.db）；watch_board.py 四象限打分与笔记检索
+  api/main.py   FastAPI；api/user.py 关注与笔记接口
   cli.py        命令行
 scripts/
   hf_data.py    数据库快照与 Hugging Face 同步（upload / download）
-data/           quant.duckdb（不进 Git）
+data/           quant.duckdb、us.duckdb、user.db（均不进 Git）
 frontend/       React + Vite + Tailwind + ECharts
 tests/          合成数据测试
 ```
@@ -138,4 +153,6 @@ python -m backend.cli stinfo   # 当前 ST 股的扣非、审计意见、公告�
 `python -m backend.cli cb` 抓取可转债数据：发行列表和基本信息、2017 年以来每只转债（含已退市）的日频价格与估值、当前强赎状态。
 首次约一小时（逐只请求，已退市的只抓一次）；之后只刷新在市转债，几分钟。连续失败会停下，稍后重跑续抓。
 页面「可转债」给出双低、低价、低溢价进攻、债底保护四种选券规则的当前入选名单，以及同一规则 2017 年以来的月度回测（只含价格涨跌）。
+
+可转债研究数据，集思录：https://www.jisilu.cn/web/data/cb/list
 

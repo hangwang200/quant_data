@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 _tmp = Path(tempfile.mkdtemp()) / "test.duckdb"
+os.environ["QUANT_USER_DB"] = str(_tmp.with_name("user.db"))
 os.environ["QUANT_DB"] = str(_tmp)  # 必须在导入 backend 之前设置
 
 import pandas as pd  # noqa: E402

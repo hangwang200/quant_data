@@ -20,3 +20,15 @@ export function useFetch<T>(url: string | null) {
   const reload = useCallback(() => setTick(t => t + 1), [])
   return { data, error, loading, reload }
 }
+
+/** 记住上次选择的 useState（localStorage） */
+export function useStored<T>(key: string, initial: T) {
+  const [value, setValue] = useState<T>(() => {
+    try { const s = localStorage.getItem(key); return s == null ? initial : JSON.parse(s) as T } catch { return initial }
+  })
+  const set = useCallback((v: T) => {
+    setValue(v)
+    try { localStorage.setItem(key, JSON.stringify(v)) } catch { /* ignore */ }
+  }, [key])
+  return [value, set] as const
+}

@@ -7,6 +7,7 @@ import { FactorSelect, FormulaInput } from '../components/FactorSelect'
 import { api, type Row } from '../lib/api'
 import { useFetch } from '../lib/hooks'
 import { factorLabel, useMeta } from '../lib/meta'
+import { StarButton, useWatch } from '../components/WatchControls'
 import { fmt, pct, shortCode, trendClass } from '../lib/format'
 
 export interface Rule { field: string; min: number | null; max: number | null }
@@ -34,6 +35,7 @@ export default function Screener() {
   const [busy, setBusy] = useState(false)
   const [poolName, setPoolName] = useState('')
   const pools = useFetch<Pool[]>('/api/pools')
+  const watch = useWatch()
 
   const run = async (r = rules, i = inds, x = expr) => {
     setBusy(true); setErr(null)
@@ -53,6 +55,7 @@ export default function Screener() {
   const inExpr = Object.keys(meta?.factors ?? {}).filter(k => new RegExp(`\\b${k}\\b`).test(expr))
   const used = Array.from(new Set(['pe_ttm', 'pb', 'roe_ann', 'dividend_yield', 'vol_60', ...rules.map(r => r.field), ...inExpr]))
   const cols: Col[] = [
+    { key: '_watch', label: '关注', sortable: false, width: 48, render: r => <StarButton on={watch.map.has(r.code)} onClick={() => watch.toggle(r.code, r.name)} /> },
     { key: 'name', label: '股票', render: r => <div><div className="font-medium">{r.name}</div><div className="text-[11px] text-faint">{shortCode(r.code)}</div></div> },
     { key: 'industry', label: '行业', render: r => <span className="text-muted">{r.industry ?? '—'}</span> },
     { key: 'close', label: '收盘价', align: 'right', render: r => fmt(r.close) },
@@ -65,7 +68,7 @@ export default function Screener() {
 
   return (
     <>
-      <PageHeader eyebrow="Screener" title="选股器" desc={`组合 ROE、PE、股息率、波动率、行业与自定义公式构建股票池（${isUs ? '纳斯达克100' : '全 A 股'}）；保存后可直接用于回测（每期按当时数据动态筛选）`} />
+      <PageHeader eyebrow="Screener" title="选股器" desc={`组合 ROE、PE、股息率、波动率、行业与自定义公式构建股票池（${isUs ? '标普500 + 纳斯达克100' : '全 A 股'}）；保存后可直接用于回测（每期按当时数据动态筛选）`} />
       <div className="grid gap-4 xl:grid-cols-[380px_1fr]">
         <div className="space-y-4">
           <Card title="快速模板">

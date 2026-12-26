@@ -6,6 +6,8 @@ _market: ContextVar[str] = ContextVar("market", default="cn")
 
 # 交易日历与 Beta 基准使用的指数代码
 CALENDAR_INDEX = {"cn": "sh.000300", "us": "us.NDX"}
+# 恐慌指数在 index_daily 里的代码
+VIX_CODE = {"cn": "cn.QVIX", "us": "us.VIX"}
 
 
 def current() -> str:

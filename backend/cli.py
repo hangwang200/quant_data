@@ -5,16 +5,30 @@ python -m backend.cli etl --limit 20      # 只拉 20 只股票做快速验证
 python -m backend.cli prices              # 仅增量更新行情
 python -m backend.cli financials --date 2024-12-31   # 下载指定报告期财报
 python -m backend.cli factors             # 仅重建因子表
+python -m backend.cli vix                 # 只更新恐慌指数（VIX / QVIX）并重算两个市场的情绪指数
 python -m backend.cli st                  # 历史 ST 状态（baostock，较慢，建议每月一次）
 python -m backend.cli stinfo              # ST 看板：当前 ST 股的扣非、审计意见、公告标题
 python -m backend.cli dividends           # 分红送配（全部历史报告期）
 python -m backend.cli members             # 沪深300/中证500 历史成分股（每月末快照）
-python -m backend.cli us                  # 纳斯达克100：成分股 + 行情 + 财报 + 因子（写入 data/us.duckdb）
+python -m backend.cli us                  # 美股标普500+纳斯达克100：成分股 + 行情 + 财报 + 因子（写入 data/us.duckdb）
 """
 import argparse
 import datetime as dt
 import logging
 import sys
+
+
+def refresh_vix():
+    """只更新两个市场的恐慌指数并重算情绪指数，不动行情。"""
+    from backend.etl.vix import sync_vix
+    from backend.factors.build import build_sentiment
+    from backend.factors.us_build import build_us_sentiment
+    from backend.market import use_market
+    sync_vix()
+    build_sentiment()
+    with use_market("us"):
+        sync_vix()
+        build_us_sentiment()
 
 
 def main(argv=None):
@@ -45,9 +59,12 @@ def main(argv=None):
     sub.add_parser("saleexp")
     sub.add_parser("cb")
     sub.add_parser("factors")
+    sub.add_parser("vix")
     sub.add_parser("stinfo")
     us = sub.add_parser("us")
     us.add_argument("--skip-financials", action="store_true")
+    us.add_argument("--codes", help="只重新请求这些代码，逗号分隔")
+    us.add_argument("--full", action="store_true", help="全部重新请求，不跳过已取过的公司")
     a = p.parse_args(argv)
 
     from backend.etl import pipeline
@@ -84,12 +101,15 @@ def main(argv=None):
         fin_extra.sync_fin_extra([dt.date.fromisoformat(d) for d in a.date] if a.date else None)
     elif a.cmd == "us":
         from backend.etl.us import sync_us
-        sync_us(skip_financials=a.skip_financials)
+        sync_us(skip_financials=a.skip_financials, full=a.full,
+                only=a.codes.split(",") if a.codes else None)
     elif a.cmd == "stinfo":
         from backend.etl.st_info import sync_st_info
         sync_st_info()
     elif a.cmd == "factors":
         build_all()
+    elif a.cmd == "vix":
+        refresh_vix()
 
 
 if __name__ == "__main__":

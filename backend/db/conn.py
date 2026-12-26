@@ -28,7 +28,8 @@ def _open(read_only: bool, retries: int = 60):
     for _ in range(retries):
         try:
             return duckdb.connect(str(db_path()), read_only=read_only)
-        except duckdb.IOException as e:  # 文件被其他进程锁住
+        # IOException：文件被其他进程锁住；ConnectionException：本进程另一个线程正以不同模式（读/写）打开
+        except (duckdb.IOException, duckdb.ConnectionException) as e:
             last = e
             time.sleep(0.5)
     raise last

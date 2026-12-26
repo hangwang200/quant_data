@@ -15,10 +15,14 @@ import Formulas from './pages/Formulas'
 import DataAdmin from './pages/DataAdmin'
 import StBoard from './pages/StBoard'
 import CbBoard from './pages/CbBoard'
+import Watch from './pages/Watch'
+import Notes from './pages/Notes'
 
 const NAV = [
   { to: '/', label: '市场总览', icon: 'M3 13h4v8H3zM10 8h4v13h-4zM17 3h4v18h-4z' },
   { to: '/stock', label: '个股看板', icon: 'M3 17l5-6 4 4 9-11M14 4h7v7' },
+  { to: '/watch', label: '关注看板', icon: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z' },
+  { to: '/notes', label: '公司笔记', icon: 'M5 3h10l4 4v14H5zM8 9h8M8 13h8M8 17h5' },
   { to: '/compare', label: '公司对比', icon: 'M4 6h7v12H4zM13 10h7v8h-7z' },
   { to: '/screener', label: '选股器', icon: 'M3 5h18l-7 8v6l-4 2v-8z' },
   { to: '/analysis', label: '因子分析', icon: 'M4 20h16M6 16v-4M10 16V8M14 16v-6M18 16V4' },
@@ -42,7 +46,7 @@ function Icon({ d }: { d: string }) {
 }
 
 function MarketSwitch() {
-  return <Segmented value={market} onChange={m => setMarket(m)} options={[{ value: 'cn', label: 'A 股' }, { value: 'us', label: '美股纳指100' }]} />
+  return <Segmented value={market} onChange={m => setMarket(m)} options={[{ value: 'cn', label: 'A 股' }, { value: 'us', label: '美股' }]} />
 }
 
 function Sidebar() {
@@ -120,7 +124,7 @@ function Shell() {
           {meta && !meta.ready && <div className="mb-4"><ErrorBox error={`数据尚未就绪，请先运行：python -m backend.cli ${isUs ? 'us' : 'etl'}`} /></div>}
           {isUs && (
             <div className="mb-4 rounded-xl border border-line bg-surface-2 px-4 py-2.5 text-[12px] leading-relaxed text-muted">
-              美股纳斯达克100：金额为美元（非美国公司财报按汇率折算）；财报按自然年累计（财季归到最近的季末）。
+              美股（标普500 + 纳斯达克100）：金额为美元（非美国公司财报按汇率折算）；财报按自然年累计（财季归到最近的季末）。
               部分退市公司缺行情或财报，估值、质量类回测结果偏乐观；基准为价格指数，不含股息。
             </div>
           )}
@@ -129,6 +133,8 @@ function Shell() {
             <Route path="/" element={<Overview />} />
             <Route path="/stock" element={<Stock />} />
             <Route path="/stock/:code" element={<Stock />} />
+            <Route path="/watch" element={<Watch />} />
+            <Route path="/notes" element={<Notes />} />
             <Route path="/compare" element={<Compare />} />
             <Route path="/screener" element={<Screener />} />
             <Route path="/backtest" element={<Backtest />} />

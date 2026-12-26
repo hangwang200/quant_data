@@ -45,7 +45,8 @@ def clear_cache():
 
 
 # ---------------- 股票池 ----------------
-US_UNIVERSES = {"all": "纳斯达克100（历史成分）", "core": "当前纳斯达克100"}
+US_UNIVERSES = {"all": "标普500+纳斯达克100（历史成分）", "spx": "标普500（历史成分）", "ndx": "纳斯达克100（历史成分）",
+                "core": "当前标普500+纳斯达克100"}
 
 
 def _load_members():
@@ -61,20 +62,20 @@ def _load_members():
 
 def universe_codes(universe: str, d: dt.date) -> set | None:
     """信号日 d 时的股票池；None 表示不限制。历史成分取 d 之前最近一次快照。"""
-    if market.current() == "us":  # 美股只有纳斯达克100："当前成分"之外一律按历史成分
-        universe = "core" if universe == "core" else "ndx"
+    if market.current() == "us" and universe not in ("core", "spx", "ndx"):  # 其余一律按两个指数的历史成分
+        universe = "us_all"
     if universe in ("all", None, ""):
         return None
     if universe == "core":
         return _cached("core", 300, lambda: set(query_df("SELECT code FROM stock_basic WHERE in_universe").code))
-    if universe not in UNIVERSES and universe != "ndx":
+    if universe not in UNIVERSES and universe not in ("spx", "ndx", "us_all"):
         raise ValueError(f"未知股票池: {universe}")
     dates, snaps = _cached("members", 300, _load_members)
     if not dates:
         raise ValueError("缺少历史成分股数据，请先运行: python -m backend.cli members")
     k = bisect.bisect_right(dates, d) - 1
     snap = snaps[dates[max(k, 0)]]
-    idx = ("hs300", "zz500") if universe == "hs800" else (universe,)
+    idx = {"hs800": ("hs300", "zz500"), "us_all": ("spx", "ndx")}.get(universe, (universe,))
     out = set()
     for i in idx:
         out |= snap.get(i, set())

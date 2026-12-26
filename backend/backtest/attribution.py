@@ -116,8 +116,8 @@ def _view(group: pd.DataFrame, ind: pd.DataFrame, sty: pd.DataFrame, ind_x: pd.D
 
 def _bench_codes(benchmark: str):
     """返回函数 d -> 基准成分代码集合（None 表示全部沪市股票）。"""
-    if benchmark == "us.NDX":
-        return lambda d, codes: U.universe_codes("ndx", d)
+    if benchmark.startswith("us."):
+        return lambda d, codes: U.universe_codes("ndx" if benchmark == "us.NDX" else "spx", d)
     idx = {"sh.000300": "hs300", "sh.000905": "zz500"}.get(benchmark)
     if idx is None:
         return lambda d, codes: {c for c in codes if c.startswith("sh.")}

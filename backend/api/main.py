@@ -18,27 +18,34 @@ from backend.db.conn import connect, query_df
 from backend.factors.build import FACTORS
 from backend import screener
 from backend.formula import FormulaError, all_factors
-from backend.market import MarketMiddleware, current, use_market
+from backend.market import VIX_CODE, MarketMiddleware, current, use_market
+from backend.api.user import router as user_router
 
 app = FastAPI(title="Quant Factor Lab")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
 app.add_middleware(MarketMiddleware)
+app.include_router(user_router)
 
 
 def _benchmarks() -> dict:
-    return {"us.NDX": "纳斯达克100"} if current() == "us" else BENCHMARKS
+    return {"us.SPX": "标普500", "us.NDX": "纳斯达克100"} if current() == "us" else BENCHMARKS
 
 
 def _market_indicators() -> dict:
-    """内置市场指标；美股用纳斯达克100替换两个 A 股指数。"""
+    """内置市场指标；美股用标普500、纳斯达克100替换两个 A 股指数。"""
     from backend.factors.build import MARKET_INDICATORS
     if current() != "us":
         return MARKET_INDICATORS
     out = {k: v for k, v in MARKET_INDICATORS.items() if k not in ("hs300", "zz500")}
-    out["momentum"] = out["momentum"] | {"label": "纳斯达克100动量分位"}
+    out["vix"] = out["vix"] | {"label": "VIX 恐慌指数"}
+    out["vix_dev"] = out["vix_dev"] | {"label": "VIX 偏离50日均线"}
+    out["rv"] = out["rv"] | {"label": "标普500 实际波动率(半衰期10日)"}
+    out["idx_dev"] = out["idx_dev"] | {"label": "标普500 偏离125日均线"}
+    out["momentum"] = out["momentum"] | {"label": "标普500动量分位"}
     out["amount_yi"] = out["amount_yi"] | {"label": "成分股成交额", "unit": "亿美元"}
+    out["spx"] = {"label": "标普500", "unit": "点", "group": "指数"}
     out["ndx"] = {"label": "纳斯达克100", "unit": "点", "group": "指数"}
     return out
 
@@ -111,13 +118,18 @@ def market_overview(date: dt.date | None = None):
                         "pct_chg": float(g.pct_chg.iloc[-1]) if pd.notna(g.pct_chg.iloc[-1]) else None,
                         "dates": [str(d)[:10] for d in g.date], "values": [round(float(v), 2) for v in g.close]})
     tl = sent
-    comps = ["breadth", "above_ma20", "high_low", "volume", "momentum"]
+    comps = ["breadth", "above_ma20", "high_low", "volume", "momentum", "fear"]
+    cur = cur.reindex(cur.index.union(comps + ["fear_src", "vix", "vix_dev", "rv", "idx_dev"]))  # 兼容重算前的旧表
+    vix_asof = query_df("SELECT max(date) d FROM index_daily WHERE code = ? AND date <= ?", [VIX_CODE[current()], date]).d[0]
     return {
         "date": str(cur.date),
         "stats": {k: (None if pd.isna(cur[k]) else float(cur[k])) for k in ["n", "up", "down", "flat", "amount"]},
         "sentiment": {
             "score": round(float(cur.score), 1),
             "components": {k: (None if pd.isna(cur[k]) else round(float(cur[k]), 1)) for k in comps},
+            "fear": {"source": cur.fear_src if isinstance(cur.fear_src, str) else None,
+                     "vix_asof": None if pd.isna(vix_asof) else str(vix_asof)[:10],
+                     **{k: (None if pd.isna(cur[k]) else round(float(cur[k]), 2)) for k in ("vix", "vix_dev", "rv", "idx_dev")}},
             "history": {"prev": ago(1), "week": ago(7), "month": ago(30), "year": ago(365)},
             "timeline": {"dates": [str(d) for d in tl.date], "scores": [round(float(s), 1) for s in tl.score]},
         },
@@ -138,7 +150,7 @@ def market_stocks(date: dt.date | None = None):
 # ---------------- 市场指标 / 融合指标 ----------------
 def _market_df() -> pd.DataFrame:
     cols = list(_market_indicators())
-    df = query_df(f"SELECT date, {', '.join(cols)} FROM market_sentiment ORDER BY date")
+    df = query_df("SELECT * FROM market_sentiment ORDER BY date").reindex(columns=["date", *cols])
     df["date"] = pd.to_datetime(df.date).dt.date
     return df.reset_index(drop=True)
 
@@ -229,7 +241,7 @@ def delete_market_formula(name: str):
 # ---------------- 个股 ----------------
 @app.get("/api/stocks/search")
 def search(q: str = "", limit: int = 20, us: bool = False):
-    """us=true：A 股模式下同时搜索纳斯达克100（个股看板用）。美股模式下只搜美股。"""
+    """us=true：A 股模式下同时搜索美股（个股看板用）。美股模式下只搜美股。"""
     us = us and current() == "cn"
     df = query_df("""SELECT code, name, industry, status FROM stock_basic
                      WHERE (code ILIKE ? OR name ILIKE ?)
@@ -482,8 +494,9 @@ def _backtest_params(req: BacktestReq):
     from backend.backtest.engine import BacktestParams, FactorSpec
 
     rules, industries, expr = _pool_filters(req.pool_id, [r.model_dump() for r in req.rules], req.industries, req.expr)
-    if current() == "us":  # 美股只有一个基准，默认不计佣金
-        req = req.model_copy(update={"benchmark": "us.NDX", "commission": 0.0})
+    if current() == "us":  # 默认不计佣金
+        bench = req.benchmark if req.benchmark in _benchmarks() else "us.SPX"
+        req = req.model_copy(update={"benchmark": bench, "commission": 0.0})
     return BacktestParams(
         factors=[FactorSpec(f.name, f.weight, f.direction) for f in req.factors],
         start=req.start, end=req.end, freq=req.freq, top_n=req.top_n, rules=rules, industries=industries,
@@ -911,7 +924,7 @@ ETL_TASKS = {
     "st": (["st"], "历史 ST 状态（较慢，约 30–40 分钟）"),
     "shares": (["shares"], "退市股流通股本回填（baostock）"),
     "factors": (["factors"], "重建因子表与情绪指数"),
-    "us": (["us"], "美股纳斯达克100：成分股 + 行情 + 财报 + 因子（约 10 分钟）"),
+    "us": (["us"], "美股（标普500 + 纳斯达克100）：成分股 + 行情 + 财报 + 因子"),
 }
 _procs: dict = {}
 

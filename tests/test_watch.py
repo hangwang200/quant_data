@@ -41,15 +41,15 @@ def test_biz_scores_ranking_and_exclusions():
     assert np.isnan(biz_scores(only_gm, pd.Series({"x": "零售业", "y": "零售业"})).biz_auto["x"])
 
 
-def test_self_percentile_window_and_pb_fallback():
+def test_self_percentile_per_metric():
     days = pd.bdate_range("2020-01-01", periods=1000)
     h = pd.DataFrame({"date": days, "pe_ttm": np.r_[np.full(500, 1000.0), np.arange(1.0, 501)], "pb": np.arange(1000.0, 0, -1)})
-    assert self_percentile(h, days[0].date())["val_self"] == pytest.approx(49.9)
-    assert self_percentile(h, days[500].date())["val_self"] == pytest.approx(99.8)
-    h.loc[999, "pe_ttm"] = np.nan  # 转亏：改用 PB，当前为最低
-    r = self_percentile(h, days[0].date())
-    assert (r["val_metric"], r["val_self"]) == ("pb", 0)
-    assert self_percentile(h, days[900].date())["val_self"] is None  # 不足一年
+    assert self_percentile(h, days[0].date(), "pe_ttm") == pytest.approx(49.9)
+    assert self_percentile(h, days[500].date(), "pe_ttm") == pytest.approx(99.8)
+    assert self_percentile(h, days[900].date(), "pe_ttm") is None  # 不足一年
+    h.loc[999, "pe_ttm"] = np.nan  # 转亏：PE 无效，PB 不受影响（当前为最低）
+    assert self_percentile(h, days[0].date(), "pe_ttm") is None
+    assert self_percentile(h, days[0].date(), "pb") == 0
 
 
 def test_watch_partial_update_and_board(client):
@@ -62,7 +62,8 @@ def test_watch_partial_update_and_board(client):
     assert client.put(u, json={"val_manual": 101}).status_code == 422
     assert client.put("/api/watch/sh.999999", json={}).status_code == 404
     b = client.get("/api/watch/board?years=5").json()
-    assert [x["name"] for x in b["rows"]] == ["稳涨"] and b["rows"][0]["val_metric"] == "pe_ttm"
+    assert [x["name"] for x in b["rows"]] == ["稳涨"] and set(b["rows"][0]["val"]) == {"pe_ttm", "pb"}
+    assert b["rows"][0]["val"]["pe_ttm"]["market"] is not None
     client.delete(u)
     assert client.get("/api/watch").json() == []
 

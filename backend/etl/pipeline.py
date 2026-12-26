@@ -10,6 +10,7 @@ import pandas as pd
 from backend.config import BENCHMARKS, FIN_START_YEAR, PRICE_START
 from backend.db.conn import connect, log_etl, query_df, upsert_df
 from backend.etl import akshare_src, baostock_src, sina_src
+from backend.etl.vix import sync_vix
 
 log = logging.getLogger("etl")
 
@@ -50,6 +51,7 @@ def sync_index():
     df = pd.concat([f for f in frames if not f.empty])
     n = upsert_df("index_daily", df, ["code", "date"])
     log_etl("index", "ok", f"{n} rows")
+    sync_vix()
 
 
 def universe_codes(scope: str = "all") -> list[str]:
@@ -130,7 +132,7 @@ def sync_prices(limit: int | None = None, batch: int = 40, workers: int = 4, sco
         if handled:
             last = query_df("SELECT code, max(date) d FROM daily_bar GROUP BY code")
             last = dict(zip(last.code, _as_date(last.d)))
-    latest = _as_date(query_df("SELECT max(date) d FROM index_daily").d)[0]
+    latest = _as_date(query_df("SELECT max(date) d FROM index_daily WHERE code = 'sh.000300'").d)[0]
     for c in codes:
         if c in handled or (c in last and last[c] >= latest and c not in delisted):
             continue  # 已是最新交易日，或已由快照处理（含当日停牌）

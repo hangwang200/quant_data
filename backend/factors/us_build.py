@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from backend.db.conn import connect, log_etl
+from backend.market import VIX_CODE
 from backend.factors.build import BREADTH_SQL, CONCENTRATION_SQL, MARKET_FIELDS, compute_sentiment
 
 US_FACTOR_SQL = """
@@ -137,16 +138,23 @@ def build_us():
     with connect(read_only=False) as con:
         con.execute(US_FACTOR_SQL)
         n = con.execute("SELECT count(*) FROM factor_daily").fetchone()[0]
+    build_us_sentiment()
+    log_etl("factors", "ok", f"{n} rows")
+
+
+def build_us_sentiment():
+    """重算市场情绪指数（依赖已建好的 factor_daily）。须在 use_market("us") 内调用。"""
+    with connect(read_only=False) as con:
         con.execute("""CREATE OR REPLACE TEMP TABLE member_daily AS
             SELECT f.* FROM factor_daily f
             JOIN (SELECT DISTINCT code, date_trunc('month', date) AS mon FROM index_member) m
             ON m.code = f.code AND m.mon = date_trunc('month', f.date)""")
         breadth = con.execute(_members_only(BREADTH_SQL)).df()
         conc = con.execute(_members_only(CONCENTRATION_SQL)).df()
-        index, ndx = (con.execute("SELECT date, close FROM index_daily WHERE code = ? ORDER BY date", [c]).df()
-                      for c in ("us.SPX", "us.NDX"))
+        index, ndx, vix = (con.execute("SELECT date, close FROM index_daily WHERE code = ? ORDER BY date", [c]).df()
+                      for c in ("us.SPX", "us.NDX", VIX_CODE["us"]))
         if len(breadth):
-            sent = compute_sentiment(breadth.merge(conc, on="date", how="left"), index)
+            sent = compute_sentiment(breadth.merge(conc, on="date", how="left"), index, vix)
             for name, x in (("spx", index), ("ndx", ndx)):
                 sent = sent.merge(x.rename(columns={"close": name}), on="date", how="left")
         else:  # 尚无成分股记录
@@ -160,4 +168,3 @@ def build_us():
         mf = ", ".join(f"m.{col} AS {name}" for name, col in MARKET_FIELDS.items())
         con.execute(f"CREATE OR REPLACE VIEW factor_view AS SELECT f.*, {mf} "
                     "FROM factor_daily f LEFT JOIN market_sentiment m USING (date)")
-    log_etl("factors", "ok", f"{n} rows")

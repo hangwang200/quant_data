@@ -12,27 +12,33 @@ import { useColors } from '../lib/theme'
 import { isUs } from '../lib/market'
 import { fmt, pct, shortCode, trendClass } from '../lib/format'
 
+type Basis = 'self' | 'market'
+type Metric = 'pe_ttm' | 'pb'
+const METRIC: Record<Metric, string> = { pe_ttm: 'PE(TTM)', pb: 'PB' }
+
 interface Item extends WatchItem {
   name: string; industry: string | null; date: string | null; close?: number; pct_chg?: number; pe_ttm?: number | null; pb?: number | null
-  roe_ann?: number | null; val_metric: 'pe_ttm' | 'pb' | null; val_self: number | null; val_market: number | null
+  roe_ann?: number | null; val: Record<Metric, Record<Basis, number | null>>
   biz_auto: number | null; biz_parts: Record<string, { value: number | null; rank: number | null }>
   n_notes: number; last_note: Note | null
 }
 interface Data { date: string | null; years: number; biz_parts: Record<string, string>; rows: Item[] }
-type Basis = 'self' | 'market'
 type Quad = 'cheap_good' | 'rich_good' | 'cheap_bad' | 'rich_bad'
 const QUADS: { key: Quad; label: string }[] = [
   { key: 'cheap_good', label: '便宜 · 好生意' }, { key: 'rich_good', label: '贵 · 好生意' },
   { key: 'cheap_bad', label: '便宜 · 差生意' }, { key: 'rich_bad', label: '贵 · 差生意' },
 ]
 /** 图上用的最终分数：手动分优先 */
-interface Scored extends Item { val: number | null; val_auto: number | null; biz: number | null; quad: Quad | null }
+interface Scored extends Omit<Item, 'val'> { val: number | null; used: Metric | null; val_auto: number | null; biz: number | null; quad: Quad | null }
 
-function score(r: Item, basis: Basis): Scored {
-  const val_auto = basis === 'self' ? r.val_self : r.val_market
+function score(r: Item, basis: Basis, metric: Metric): Scored {
+  const valid = (m: Metric) => { const v = r[m]; return v != null && v > 0 }
+  // 选 PE 但公司亏损时改用 PB；选 PB 时不替换
+  const used = valid(metric) ? metric : metric === 'pe_ttm' && valid('pb') ? 'pb' : null
+  const val_auto = used && r.val[used][basis]
   const val = r.val_manual ?? val_auto, biz = r.biz_manual ?? r.biz_auto
   const quad = val == null || biz == null ? null : `${val < 50 ? 'cheap' : 'rich'}_${biz >= 50 ? 'good' : 'bad'}` as Quad
-  return { ...r, val, val_auto, biz, quad }
+  return { ...r, val, used, val_auto, biz, quad }
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]!))
@@ -128,8 +134,8 @@ function ScoreSlider({ label, ends, auto, manual, onSave }: {
   )
 }
 
-function Detail({ r, parts, allTags, basisText, onSave, onRemove, onNote }: {
-  r: Scored; parts: Record<string, string>; allTags: string[]; basisText: string
+function Detail({ r, parts, allTags, basisText, metric, onSave, onRemove, onNote }: {
+  r: Scored; parts: Record<string, string>; allTags: string[]; basisText: string; metric: Metric
   onSave: (ch: Parameters<typeof saveWatch>[1]) => void; onRemove: () => void; onNote: () => void
 }) {
   const nav = useNavigate()
@@ -144,7 +150,7 @@ function Detail({ r, parts, allTags, basisText, onSave, onRemove, onNote }: {
       </div>
       <TagEditor key={r.code} tags={r.tags} suggestions={allTags} onChange={tags => onSave({ tags })} />
       <ScoreSlider key={`${r.code}-v`} label="估值" ends={['便宜', '贵']} auto={r.val_auto} manual={r.val_manual} onSave={v => onSave({ val_manual: v })} />
-      <div className="-mt-3 text-[12px] text-faint">{r.val_metric ? `按 ${r.val_metric === 'pb' ? 'PB（当前亏损，PE 无效）' : 'PE(TTM)'} ${basisText}` : '当前 PE、PB 都无效'}</div>
+      <div className="-mt-3 text-[12px] text-faint">{r.used ? `按 ${METRIC[r.used]}${r.used !== metric ? '（当前亏损，PE 无效）' : ''} ${basisText}` : metric === 'pb' ? '净资产为负或缺数据，PB 无效' : '当前 PE、PB 都无效'}{r.val_manual != null && '；手动分不随 PE / PB 切换'}</div>
       <ScoreSlider key={`${r.code}-b`} label="生意模式" ends={['坏', '好']} auto={r.biz_auto} manual={r.biz_manual} onSave={v => onSave({ biz_manual: v })} />
       <table className="-mt-2 w-full text-[12px]">
         <tbody>
@@ -165,6 +171,7 @@ function Detail({ r, parts, allTags, basisText, onSave, onRemove, onNote }: {
 
 export default function Watch() {
   const [basis, setBasis] = useStored<Basis>('watch_basis', 'self')
+  const [metric, setMetric] = useStored<Metric>('watch_metric', 'pe_ttm')
   const [years, setYears] = useStored<number>('watch_years', 5)
   const { data, error, reload } = useFetch<Data>(`/api/watch/board?years=${years}`)
   const [tag, setTag] = useState<string | null>(null)
@@ -173,7 +180,7 @@ export default function Watch() {
   const [sel, setSel] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
-  const scored = useMemo(() => (data?.rows ?? []).map(r => score(r, basis)), [data, basis])
+  const scored = useMemo(() => (data?.rows ?? []).map(r => score(r, basis, metric)), [data, basis, metric])
   const allTags = useMemo(() => [...new Set(scored.flatMap(r => r.tags))].sort(), [scored])
   const activeTag = tag && allTags.includes(tag) ? tag : null
   const rows = useMemo(() => {
@@ -194,7 +201,7 @@ export default function Watch() {
     { key: 'name', label: '股票', render: r => <div><div className="font-medium">{r.name}</div><div className="text-[11px] text-faint">{shortCode(r.code)}</div></div> },
     { key: 'tags', label: '标签', sortable: false, render: r => <span className="flex flex-wrap gap-1">{r.tags.map((t: string) => <Badge key={t} tone="accent">{t}</Badge>)}</span> },
     { key: 'quad', label: '象限', render: r => QUADS.find(x => x.key === r.quad)?.label ?? '缺数据' },
-    { key: 'val', label: '估值分', align: 'right', render: r => <>{fmt(r.val, 0)}{r.val_manual != null && <span className="text-faint"> 手动</span>}</> },
+    { key: 'val', label: '估值分', align: 'right', render: r => <>{fmt(r.val, 0)}<span className="text-faint">{r.val_manual != null ? ' 手动' : r.used && r.used !== metric ? ' PB' : ''}</span></> },
     { key: 'biz', label: '生意分', align: 'right', render: r => <>{fmt(r.biz, 0)}{r.biz_manual != null && <span className="text-faint"> 手动</span>}</> },
     { key: 'close', label: '收盘价', align: 'right', render: r => fmt(r.close) },
     { key: 'pct_chg', label: '涨跌幅', align: 'right', render: r => <span className={trendClass(r.pct_chg)}>{pct(r.pct_chg, 2, true)}</span> },
@@ -214,7 +221,8 @@ export default function Watch() {
       ) : (
         <>
           <div className="card mb-4 flex flex-wrap items-center gap-x-5 gap-y-2.5 px-5 py-3 text-[12px] text-muted">
-            <div className="flex items-center gap-2">估值口径<Segmented value={basis} onChange={setBasis} options={[{ value: 'self', label: '自身历史' }, { value: 'market', label: '全市场' }]} /></div>
+            <div className="flex items-center gap-2">估值指标<Segmented value={metric} onChange={setMetric} options={[{ value: 'pe_ttm', label: 'PE' }, { value: 'pb', label: 'PB' }]} /></div>
+            <div className="flex items-center gap-2">对比范围<Segmented value={basis} onChange={setBasis} options={[{ value: 'self', label: '自身历史' }, { value: 'market', label: '全市场' }]} /></div>
             {basis === 'self' && <Segmented value={years} onChange={setYears} options={[3, 5, 10].map(y => ({ value: y, label: `${y}年` }))} />}
             <input className="field h-8 w-44 text-[13px]" placeholder="名称、行业或标签" value={q} onChange={e => setQ(e.target.value)} />
             {allTags.length > 0 && (
@@ -240,11 +248,11 @@ export default function Watch() {
                 </div>
               )}
               <p className="mt-3 text-[12px] leading-relaxed text-faint">
-                估值分：PE(TTM) 的{basisText}，亏损时改用 PB。生意模式分：最近 5 份年报的 ROE、最差年 ROE、毛利率、现金流 ÷ 净利润在同市场内分位的平均，金融业只看 ROE 两项。
+                估值分：{METRIC[metric]} 的{basisText}{metric === 'pe_ttm' ? '，亏损时改用 PB' : ''}。生意模式分：最近 5 份年报的 ROE、最差年 ROE、毛利率、现金流 ÷ 净利润在同市场内分位的平均，金融业只看 ROE 两项。
                 自动分只反映财务结果，不含竞争格局等判断，建议按自己的看法手动调整。
               </p>
             </Card>
-            <Card>{cur ? <Detail r={cur} parts={data.biz_parts} allTags={allTags} basisText={basisText} onSave={ch => act(() => saveWatch(cur.code, ch))}
+            <Card>{cur ? <Detail r={cur} parts={data.biz_parts} allTags={allTags} basisText={basisText} metric={metric} onSave={ch => act(() => saveWatch(cur.code, ch))}
               onRemove={() => act(async () => { if (await removeWatch(cur, cur.name)) setSel(null) })} onNote={reload} /> : <Empty text="点击图中的圆点或下方表格查看公司" />}</Card>
           </div>
           <Card className="mt-4" title={`关注列表 · ${rows.length} 家`}><DataTable cols={cols} rows={rows} onRowClick={r => setSel(r.code)} /></Card>

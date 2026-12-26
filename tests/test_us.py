@@ -129,7 +129,7 @@ def test_failed_price_fetch_keeps_old_bars(tmp_path, monkeypatch):
         return code, ds[0], bars, pd.DataFrame({"code": [code], "date": [D(1970, 1, 1)], "split_f": [1.0], "div_adj": [0.0]})
 
     for name, f in dict(sync_members=members, _fetch_prices=prices, _fetch_industry=lambda c: "银行", sync_fx=lambda: None,
-                        build_tables=lambda: None, sync_index=lambda: None,
+                        build_tables=lambda: None, sync_index=lambda: None, sync_vix=lambda: None,
                         _changes=lambda: pd.DataFrame(columns=["date", "action", "ticker", "reason", "related"])).items():
         monkeypatch.setattr(us, name, f)
     us.sync_us(skip_financials=True)

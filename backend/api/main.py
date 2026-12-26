@@ -18,7 +18,7 @@ from backend.db.conn import connect, query_df
 from backend.factors.build import FACTORS
 from backend import screener
 from backend.formula import FormulaError, all_factors
-from backend.market import MarketMiddleware, current, use_market
+from backend.market import VIX_CODE, MarketMiddleware, current, use_market
 from backend.api.user import router as user_router
 
 app = FastAPI(title="Quant Factor Lab")
@@ -39,6 +39,10 @@ def _market_indicators() -> dict:
     if current() != "us":
         return MARKET_INDICATORS
     out = {k: v for k, v in MARKET_INDICATORS.items() if k not in ("hs300", "zz500")}
+    out["vix"] = out["vix"] | {"label": "VIX 恐慌指数"}
+    out["vix_dev"] = out["vix_dev"] | {"label": "VIX 偏离50日均线"}
+    out["rv"] = out["rv"] | {"label": "标普500 实际波动率(半衰期10日)"}
+    out["idx_dev"] = out["idx_dev"] | {"label": "标普500 偏离125日均线"}
     out["momentum"] = out["momentum"] | {"label": "标普500动量分位"}
     out["amount_yi"] = out["amount_yi"] | {"label": "成分股成交额", "unit": "亿美元"}
     out["spx"] = {"label": "标普500", "unit": "点", "group": "指数"}
@@ -114,13 +118,18 @@ def market_overview(date: dt.date | None = None):
                         "pct_chg": float(g.pct_chg.iloc[-1]) if pd.notna(g.pct_chg.iloc[-1]) else None,
                         "dates": [str(d)[:10] for d in g.date], "values": [round(float(v), 2) for v in g.close]})
     tl = sent
-    comps = ["breadth", "above_ma20", "high_low", "volume", "momentum"]
+    comps = ["breadth", "above_ma20", "high_low", "volume", "momentum", "fear"]
+    cur = cur.reindex(cur.index.union(comps + ["fear_src", "vix", "vix_dev", "rv", "idx_dev"]))  # 兼容重算前的旧表
+    vix_asof = query_df("SELECT max(date) d FROM index_daily WHERE code = ? AND date <= ?", [VIX_CODE[current()], date]).d[0]
     return {
         "date": str(cur.date),
         "stats": {k: (None if pd.isna(cur[k]) else float(cur[k])) for k in ["n", "up", "down", "flat", "amount"]},
         "sentiment": {
             "score": round(float(cur.score), 1),
             "components": {k: (None if pd.isna(cur[k]) else round(float(cur[k]), 1)) for k in comps},
+            "fear": {"source": cur.fear_src if isinstance(cur.fear_src, str) else None,
+                     "vix_asof": None if pd.isna(vix_asof) else str(vix_asof)[:10],
+                     **{k: (None if pd.isna(cur[k]) else round(float(cur[k]), 2)) for k in ("vix", "vix_dev", "rv", "idx_dev")}},
             "history": {"prev": ago(1), "week": ago(7), "month": ago(30), "year": ago(365)},
             "timeline": {"dates": [str(d) for d in tl.date], "scores": [round(float(s), 1) for s in tl.score]},
         },
@@ -141,7 +150,7 @@ def market_stocks(date: dt.date | None = None):
 # ---------------- 市场指标 / 融合指标 ----------------
 def _market_df() -> pd.DataFrame:
     cols = list(_market_indicators())
-    df = query_df(f"SELECT date, {', '.join(cols)} FROM market_sentiment ORDER BY date")
+    df = query_df("SELECT * FROM market_sentiment ORDER BY date").reindex(columns=["date", *cols])
     df["date"] = pd.to_datetime(df.date).dt.date
     return df.reset_index(drop=True)
 

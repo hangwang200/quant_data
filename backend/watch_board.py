@@ -1,9 +1,9 @@
 """关注看板：给关注的股票算「估值」「生意模式」两个 0–100 分，供四象限散点图使用。
 
-估值分（越高越贵），两种口径：
-  self    当前 PE(TTM) 在自己近 N 年里的分位
-  market  当前 PE(TTM) 在同市场全部股票里的分位
-  亏损（PE 无效）时改用 PB，并在 val_metric 里标明。
+估值分（越高越贵），PE(TTM) 和 PB 各算一份，由前端切换；每份两种口径：
+  self    当前值在自己近 N 年里的分位
+  market  当前值在同市场全部股票里的分位
+  亏损（PE 无效）或净资产为负（PB 无效）时该指标为空；前端选 PE 而 PE 无效时改用 PB 并标明。
 
 生意模式分（越高越好）= 下列各项在同市场内分位的平均，数据取最近 5 份年报，每项至少要有 3 份；
 少于两项有数据时不给自动分：
@@ -25,6 +25,7 @@ from backend.db.conn import query_df
 from backend.fin_deciles import sector_of
 from backend.market import current
 
+VAL_METRICS = ("pe_ttm", "pb")
 N_ANNUAL, MIN_ANNUAL, MIN_PARTS = 5, 3, 2
 BIZ_PARTS = {"roe": "ROE 五年平均", "roe_min": "最差一年 ROE", "gm": "毛利率五年平均", "cash": "现金流 ÷ 净利润"}
 
@@ -62,17 +63,15 @@ def biz_scores(annual: pd.DataFrame, industry: pd.Series) -> pd.DataFrame:
     return out
 
 
-def self_percentile(hist: pd.DataFrame, start: dt.date) -> dict:
-    """hist: 单只股票按日期升序的 date / pe_ttm / pb。返回当前估值在 start 以来的分位（0 最便宜）。"""
+def self_percentile(hist: pd.DataFrame, start: dt.date, metric: str) -> float | None:
+    """hist: 单只股票按日期升序的 date / pe_ttm / pb。返回当前 metric 在 start 以来的分位（0 最便宜）。"""
     last = hist.iloc[-1]
-    metric = "pe_ttm" if _positive(last.pe_ttm) else "pb" if _positive(last.pb) else None
-    if metric is None:
-        return {"val_metric": None, "val_self": None, "val_days": 0}
+    if not _positive(last[metric]):
+        return None
     s = hist.loc[pd.to_datetime(hist.date) >= pd.Timestamp(start), metric]
     s = s[s > 0]
     # 有效数据不足约一年时，分位没有意义
-    v = (s < last[metric]).mean() * 100 if len(s) >= 240 else None
-    return {"val_metric": metric, "val_self": _num(v), "val_days": int(len(s))}
+    return _num((s < last[metric]).mean() * 100) if len(s) >= 240 else None
 
 
 def board(years: int = 5) -> dict:
@@ -83,7 +82,7 @@ def board(years: int = 5) -> dict:
     latest = pd.Timestamp(screener.latest_date()).date()
     snap = query_df("SELECT code, industry, pe_ttm, pb FROM factor_daily WHERE date = ?", [latest])
     snap = screener.current_members(snap).set_index("code")
-    pe_rank, pb_rank = (_rank(snap[c].where(snap[c] > 0)) for c in ("pe_ttm", "pb"))
+    ranks = {c: _rank(snap[c].where(snap[c] > 0)) for c in VAL_METRICS}
     annual = query_df("""SELECT f.code, f.report_date, f.roe, f.gross_margin, f.net_profit, e.op_cash_net
                          FROM financial_report f LEFT JOIN fin_extra e USING (code, report_date)
                          WHERE month(f.report_date) = 12 AND f.report_date >= ?""", [dt.date(latest.year - 7, 1, 1)])
@@ -107,15 +106,15 @@ def board(years: int = 5) -> dict:
         b = basic.loc[c] if c in basic.index else None
         r = it | {"name": b["name"] if b is not None else c, "industry": b["industry"] if b is not None else None,
                   "n_notes": len(notes.get(c, [])), "last_note": notes[c][0] if c in notes else None,
-                  "date": None, "val_metric": None, "val_self": None, "val_market": None, "val_days": 0}
+                  "date": None, "val": {k: {"self": None, "market": None} for k in VAL_METRICS}}
         h = hist.get(c)
         if h is not None:
             last = h.iloc[-1]
             r |= {k: _num(last[k]) for k in ("close", "pct_chg", "pe_ttm", "pb", "float_mv", "roe_ann", "gross_margin",
                                              "dividend_yield")}
-            r |= self_percentile(h, start) | {"date": str(last.date)[:10]}
-            rank = {"pe_ttm": pe_rank, "pb": pb_rank}.get(r["val_metric"])
-            r["val_market"] = _num(rank.get(c, np.nan)) if rank is not None else None
+            r["date"] = str(last.date)[:10]
+            r["val"] = {k: {"self": self_percentile(h, start, k), "market": _num(ranks[k].get(c, np.nan))}
+                        for k in VAL_METRICS}
         s = biz.loc[c] if c in biz.index else None
         r["biz_auto"] = _num(s.biz_auto) if s is not None else None
         r["biz_parts"] = {k: {"value": _num(s[k]), "rank": _num(s[f"{k}_rank"])} for k in BIZ_PARTS} if s is not None else {}

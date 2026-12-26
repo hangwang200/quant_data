@@ -20,6 +20,7 @@ from backend.config import ETL_WORKERS, PRICE_START
 from backend.db.conn import connect, log_etl, query_df, upsert_df
 from backend.etl.us_derive import build_tables, sync_fx
 from backend.etl.sina_src import _retry
+from backend.etl.vix import sync_vix
 from backend.market import use_market
 
 log = logging.getLogger("us")
@@ -205,6 +206,7 @@ def sync_index():
         n += upsert_df("index_daily", d[["code", "date", "open", "high", "low", "close", "amount", "pct_chg"]],
                        ["code", "date"])
     log_etl("index", "ok", f"{n} rows")
+    sync_vix()
 
 
 def _fetch_one_code(ak, code: str, start: dt.date, end: dt.date):

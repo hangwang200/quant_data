@@ -840,10 +840,10 @@ def list_formulas():
 
 @app.post("/api/formulas")
 def save_formula(req: FormulaReq):
-    from backend.formula import NAME_RE, EXTRA_FIELDS, invalidate, validate
+    from backend.formula import DRAFT, EXTRA_FIELDS, NAME_RE, invalidate, validate
     if not NAME_RE.match(req.name):
         raise HTTPException(400, "名称须为小写字母开头，只含小写字母/数字/下划线，2–32 位")
-    if req.name in FACTORS or req.name in EXTRA_FIELDS:
+    if req.name in FACTORS or req.name in EXTRA_FIELDS or req.name == DRAFT:
         raise HTTPException(400, "名称与内置因子重复")
     if req.better not in ("high", "low"):
         raise HTTPException(400, "better 须为 high 或 low")
@@ -896,6 +896,8 @@ class AnalysisReq(BaseModel):
     end: dt.date | None = None
     freq: str = "M"
     groups: int = Field(5, ge=2, le=10)
+    draft_expr: str | None = None      # 试算未保存的公式；给出时忽略 factor
+    draft_better: str = "high"
     universe: str = "all"
     neutralize: list[str] = []
     pool_id: str | None = None
@@ -905,13 +907,35 @@ class AnalysisReq(BaseModel):
 
 @app.post("/api/analysis/factor")
 def analysis_factor(req: AnalysisReq):
-    from backend.analysis import AnalysisParams, analyze_factor
+    from backend.analysis import analyze_factor
+    return _run_analysis(req, "factor", analyze_factor)
+
+
+class MembersReq(AnalysisReq):
+    date: dt.date | None = None
+
+
+@app.post("/api/analysis/members")
+def analysis_members(req: MembersReq):
+    """某个调仓日各分组的股票列表。"""
+    from backend.analysis import group_members
+    return _run_analysis(req, "members", lambda p: group_members(p, req.date))
+
+
+def _run_analysis(req: AnalysisReq, kind: str, fn):
+    from backend.analysis import AnalysisParams
+    from backend.formula import draft_factor
+    if req.draft_better not in ("high", "low"):
+        raise HTTPException(400, "方向须为 high 或 low")
     rules, industries, expr = _pool_filters(req.pool_id, [], [], req.expr)
     p = AnalysisParams(factor=req.factor, direction=req.direction, start=req.start, end=req.end, freq=req.freq,
                        groups=req.groups, universe=req.universe, neutralize=req.neutralize, rules=rules,
                        industries=industries, expr=expr, min_amount=req.min_amount)
     try:
-        return _cached_analysis("factor:" + req.model_dump_json(), lambda: analyze_factor(p))
+        if req.draft_expr:
+            with draft_factor(req.draft_expr, req.draft_better) as p.factor:
+                return _cached_analysis(f"{kind}:" + req.model_dump_json(), lambda: fn(p))
+        return _cached_analysis(f"{kind}:" + req.model_dump_json(), lambda: fn(p))
     except (ValueError, FormulaError) as e:
         raise HTTPException(400, str(e))
 

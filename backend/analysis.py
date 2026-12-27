@@ -111,6 +111,59 @@ def _factor_panel(p_like, names, sig, directions=None, with_neutral=True) -> dic
     return out
 
 
+def _groups(x: np.ndarray, G: int) -> np.ndarray:
+    """按因子值从小到大等分，0 = 最差（G1），G−1 = 最好。并列按原有顺序（代码升序）。"""
+    return pd.qcut(pd.Series(x).rank(method="first"), G, labels=False).to_numpy()
+
+
+def group_members(p: AnalysisParams, date: dt.date | None = None) -> dict:
+    """某个调仓日各组的股票，分组口径与 analyze_factor 一致。date 为空取最近一个调仓日（下期收益尚未产生）。
+    返回可选日期、每只股票的因子原值、组别、是否新进该组、到下一调仓日的收益。"""
+    if p.factor not in all_factors():
+        raise ValueError(f"未知因子: {p.factor}")
+    P, sig = _setup(p.start, p.end, p.freq)
+    d = max((x for x in sig if date is None or x <= date), default=sig[0])
+    k = sig.index(d)
+    use = sig[max(k - 1, 0):k + 1]
+    panel = _factor_panel(p, [p.factor], use, {p.factor: p.direction})
+    if d not in panel:
+        raise ValueError(f"{d} 符合条件的股票不足")
+    G = max(2, min(int(p.groups), 10))
+    fwd = _forward_returns(P, sig[max(k - 1, 0):k + 2])
+
+    def split(day):
+        if day not in panel:
+            return None
+        z = panel[day]
+        x = z[p.factor].to_numpy(dtype=float)
+        ok = np.isfinite(x)
+        if day in fwd:
+            ok &= np.isfinite(fwd[day].reindex(z.code).to_numpy())
+        z = z[ok].reset_index(drop=True)
+        if len(z) < G * 3:
+            return None
+        return z.assign(group=_groups(x[ok], G) + 1)
+
+    z = split(d)
+    if z is None:
+        raise ValueError(f"{d} 有因子值的股票不足 {G * 3} 只，无法分组")
+    prev = split(use[0]) if len(use) == 2 else None
+    was = dict(zip(prev.code, prev.group)) if prev is not None else None
+    cols = sorted(U.snapshot_columns([p.factor]) + ["close", "pe_ttm", "pb"])
+    raw = U.load_snapshots([d], sorted(set(cols)))[d].set_index("code")
+    raw = materialize(raw.reset_index(), [p.factor], by=None).set_index("code") if p.factor not in raw else raw
+    r = raw.reindex(z.code)
+    ret = fwd[d].reindex(z.code).to_numpy() if d in fwd else np.full(len(z), np.nan)
+    rows = [{"code": c, "name": n if isinstance(n, str) else c, "industry": i if isinstance(i, str) else None, "group": int(g), "value": _clean(v), "score": _clean(s), "close": _clean(cl),
+             "pe_ttm": _clean(pe), "pb": _clean(pb), "float_mv": _clean(mv), "ret": _clean(y),
+             "is_new": None if was is None else was.get(c) != g}
+            for c, n, i, g, v, s, cl, pe, pb, mv, y in zip(z.code, r["name"], r.industry, z.group, r[p.factor], z[p.factor], r.close,
+                                                           r.pe_ttm, r.pb, r.float_mv, ret)]
+    rows.sort(key=lambda x: (-x["group"], -x["score"]))
+    return {"date": str(d), "next_date": str(sig[k + 1]) if k + 1 < len(sig) else None, "groups": G, "dates": [str(x) for x in sig[::-1]],
+            "rows": rows, "unit": all_factors()[p.factor].get("unit", "")}
+
+
 def analyze_factor(p: AnalysisParams, keep: dict | None = None) -> dict:
     """keep 非空时写入 keep["panel"]（各有效信号日的因子截面），供诊断面板复用。"""
     if p.factor not in all_factors():
@@ -138,7 +191,7 @@ def analyze_factor(p: AnalysisParams, keep: dict | None = None) -> dict:
         m = np.isfinite(x) & np.isfinite(y)
         coverage.append(int(m.sum()))
         if m.sum() >= G * 3:
-            q = pd.qcut(pd.Series(x[m]).rank(method="first"), G, labels=False)
+            q = pd.Series(_groups(x[m], G))
             yr = pd.Series(y[m])
             grp_ret.append([float(yr[q == g].mean()) for g in range(G)])
             top = set(z.code.values[m][q.values == G - 1])

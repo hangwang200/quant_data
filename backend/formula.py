@@ -22,6 +22,8 @@ from __future__ import annotations
 import ast
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import numpy as np
 import pandas as pd
@@ -56,26 +58,50 @@ class FormulaError(ValueError):
 
 
 # ---------------- 自定义因子注册表 ----------------
-_cache: dict = {"t": 0.0, "rows": {}, "market": None}
+_cache: dict[str, tuple[float, dict]] = {}   # 市场 -> (读取时间, 公式因子)
+
+
+DRAFT = "draft"   # 试算中、尚未保存的因子的名字
+_draft: ContextVar[dict | None] = ContextVar("draft", default=None)
+
+
+@contextmanager
+def draft_factor(expr: str, better: str = "high"):
+    """在上下文内把一条未保存的公式当作名为 draft 的因子使用，只影响当前请求。"""
+    names: set[str] = set()
+    _check(_parse(expr), names, set(all_factors()) | set(EXTRA_FIELDS))
+    token = _draft.set({"label": "修改后的因子", "group": "自定义", "unit": "", "better": better, "expr": expr})
+    try:
+        validate(expr, DRAFT)
+        yield DRAFT
+    finally:
+        _draft.reset(token)
 
 
 def custom_factors(refresh: bool = False) -> dict[str, dict]:
-    """数据库中的公式因子（缓存 5 秒，写入后调用 invalidate）。"""
-    if refresh or _cache["market"] != market.current() or time.time() - _cache["t"] > 5:
-        _cache["market"] = market.current()
+    """已保存的公式因子；试算时另含 draft。"""
+    rows, d = _saved_factors(refresh), _draft.get()
+    return {**rows, DRAFT: d} if d else rows
+
+
+def _saved_factors(refresh: bool = False) -> dict[str, dict]:
+    """数据库中的公式因子（缓存 5 秒，写入后调用 invalidate）。各市场分开缓存：不同市场的请求会同时进来。"""
+    mkt = market.current()
+    hit = _cache.get(mkt)
+    if refresh or hit is None or time.time() - hit[0] > 5:
         from backend.db.conn import query_df
         try:
             df = query_df("SELECT name, label, expr, better FROM custom_factor ORDER BY created_at")
         except Exception:  # noqa: BLE001 — 表尚未创建
             df = pd.DataFrame(columns=["name", "label", "expr", "better"])
-        _cache["rows"] = {r.name: {"label": r.label or r.name, "group": "自定义", "unit": "", "better": r.better or "high",
-                                   "expr": r.expr} for r in df.itertuples()}
-        _cache["t"] = time.time()
-    return _cache["rows"]
+        rows = {r.name: {"label": r.label or r.name, "group": "自定义", "unit": "", "better": r.better or "high",
+                         "expr": r.expr} for r in df.itertuples()}
+        hit = _cache[mkt] = (time.time(), rows)
+    return hit[1]
 
 
 def invalidate():
-    _cache["t"] = 0.0
+    _cache.clear()
 
 
 def all_factors() -> dict[str, dict]:

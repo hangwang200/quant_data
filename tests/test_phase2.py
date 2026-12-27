@@ -125,3 +125,40 @@ def test_market_field_in_stock_formula(synth_db):
     assert len(df) == 3
     df = screener.screen([], expr="mkt_amt_top5 > 50")
     assert len(df) == 0
+
+
+def test_group_members_match_quantile_returns(synth_db, monkeypatch):
+    """分组列表与分层回测口径一致；可试算未保存的公式，且不影响其他请求。"""
+    from fastapi.testclient import TestClient
+
+    from backend import analysis, formula
+    from backend.api.main import app
+    rng = np.random.default_rng(3)
+    codes = [f"c{i:02d}" for i in range(30)]
+    base = {d: pd.DataFrame({"code": codes, "date": d, "name": codes, "industry": ["A"] * 29 + [np.nan], "listed_days": 999, "is_st": 0, "close": 1.0,
+                             "close_hfq": 1.0, "float_mv": 1.0, "amount_20": 1.0, "pe_ttm": 5.0, "pb": rng.permutation(30) + 1.0,
+                             "ep": rng.permutation(30) + 1.0}) for d in U.signal_dates(synth_db["days"], "M")}
+    ret = {d: pd.Series(rng.normal(0, .05, 30), index=codes) for d in base}
+    monkeypatch.setattr(U, "load_snapshots", lambda dates, cols: {d: base[d] for d in dates})
+    monkeypatch.setattr(analysis, "_forward_returns", lambda P, sig: {d: ret[d] for d in sig[:-1]})
+    p = analysis.AnalysisParams(factor="ep", start=synth_db["days"][0])
+    full, sig = analysis.analyze_factor(p), sorted(base)
+    m = analysis.group_members(p, sig[4])
+    nav = full["quantiles"]["nav"]
+    for g in range(1, 6):
+        got = [x["ret"] for x in m["rows"] if x["group"] == g]
+        assert len(got) == 6 and np.mean(got) == pytest.approx(nav[f"G{g}"][5] / nav[f"G{g}"][4] - 1, abs=1e-5)
+    assert min(x["value"] for x in m["rows"] if x["group"] == 5) > max(x["value"] for x in m["rows"] if x["group"] == 1)
+    last = analysis.group_members(p)
+    assert last["date"] == str(sig[-1]) and last["next_date"] is None and all(x["ret"] is None for x in last["rows"])
+    assert {x["industry"] for x in m["rows"]} == {"A", None}      # 缺行业信息时输出 null，而不是无法序列化的 NaN
+    # 试算公式：方向取反后分组颠倒
+    c = TestClient(app)
+    body = {"factor": "ep", "start": str(synth_db["days"][0]), "date": str(sig[4])}
+    a = c.post("/api/analysis/members", json=body).json()
+    b = c.post("/api/analysis/members", json=body | {"draft_expr": "-1 * zscore(ep)"}).json()
+    top = lambda r, g: {x["code"] for x in r["rows"] if x["group"] == g}  # noqa: E731
+    assert top(a, 5) == top(b, 1) and top(a, 1) == top(b, 5)
+    assert formula.DRAFT not in formula.all_factors()
+    assert c.post("/api/analysis/members", json=body | {"draft_expr": "nope + 1"}).status_code == 400
+    assert c.post("/api/analysis/members", json=body | {"draft_expr": "draft + 1"}).status_code == 400

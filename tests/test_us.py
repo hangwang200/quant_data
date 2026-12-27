@@ -167,3 +167,25 @@ def test_stitch_converts_old_code_to_current_basis():
     b, a = stitch([old, new], [d[2]])
     m = pd.merge_asof(b.assign(date=pd.to_datetime(b.date)), a.assign(date=pd.to_datetime(a.date)).sort_values("date"), on="date")
     assert (m.close * m.split_f + m.div_adj).tolist() == pytest.approx([48.0] * 5)
+
+
+def test_saved_formulas_are_cached_per_market(tmp_path, monkeypatch):
+    """两个市场的请求同时进来时，不能读到对方的公式因子。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from backend import formula
+    monkeypatch.setattr(conn, "US_DB_PATH", tmp_path / "us.duckdb")
+    monkeypatch.setattr(conn, "HK_DB_PATH", tmp_path / "hk.duckdb")
+    for m in ("us", "hk"):
+        with use_market(m), conn.connect(read_only=False) as con:
+            con.execute("INSERT INTO custom_factor (name, label, expr, better) VALUES (?, ?, 'ep', 'high')", [f"f_{m}", m])
+    formula.invalidate()
+
+    def read(i):
+        m = ("us", "hk")[i % 2]
+        with use_market(m):
+            return all(list(formula.custom_factors(refresh=k % 3 == 0)) == [f"f_{m}"] for k in range(20))
+
+    with ThreadPoolExecutor(8) as ex:
+        assert all(ex.map(read, range(16)))
+    formula.invalidate()

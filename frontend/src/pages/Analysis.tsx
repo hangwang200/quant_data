@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Loading, PageHeader, Segmented } from '../components/ui'
 import { Chart, axisStyle } from '../components/Chart'
 import { DataTable, type Col } from '../components/DataTable'
 import { FactorSelect, NeutralToggle, UniverseSelect } from '../components/FactorSelect'
+import { FactorEditor, type Draft } from '../components/FactorEditor'
+import { GroupMembers } from '../components/GroupMembers'
 import { Spark } from '../components/Spark'
 import { TimeRange, sliceWindow, type Win } from '../components/TimeRange'
 import { api, type Row } from '../lib/api'
@@ -87,7 +89,7 @@ function Board({ common, onPick }: { common: Common; onPick: (f: string) => void
 }
 
 // ---------------- 单因子 ----------------
-function SingleView({ r }: { r: Single }) {
+function SingleView({ r, members }: { r: Single; members?: ReactNode }) {
   const c = useColors()
   const s = r.stats
   const G = r.groups
@@ -111,6 +113,8 @@ function SingleView({ r }: { r: Single }) {
         <StatTile label={`G${G} 超额(vs 池内等权)`} value={ratio(s.top_excess, 2, true)} cls={trendClass(s.top_excess)} sub={`G${G} 年化 ${ratio(s.top_annual, 1)}`} />
         <StatTile label="单调性" value={fmt(s.monotonicity, 2)} sub={`G${G} 换手 ${ratio(s.top_turnover, 0)} · 覆盖 ${fmt(s.avg_coverage, 0)} 只`} />
       </div>
+
+      {members}
 
       <Card title="IC 序列" extra={<div className="flex items-center gap-3"><span className="text-[12px] text-faint">{s.start} ~ {s.end} · {s.periods} 期</span>{range}</div>}>
         <Chart height={380} option={{
@@ -199,22 +203,30 @@ function SingleTab({ common, factor, setFactor }: { common: Common; factor: stri
   const [res, setRes] = useState<Single | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false)
+  // 试算中的公式只对当前选中的因子有效，换因子即失效
+  const [draft, setDraft] = useState<(Draft & { of: string }) | null>(null)
+  const active = draft && draft.of === factor ? draft : null
+  // 分组列表与图表用同一组参数，只在分析完成后更新
+  const [done, setDone] = useState<Record<string, unknown> | null>(null)
   const run = async () => {
     setBusy(true); setErr(null)
-    try {
-      setRes(await api.post<Single>('/api/analysis/factor', {
-        ...common, factor, groups, direction: direction || null, pool_id: poolId || null, min_amount: minAmount,
-      }))
-    } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+    const body = {
+      ...common, factor, groups, direction: active ? null : direction || null, pool_id: poolId || null, min_amount: minAmount,
+      draft_expr: active?.expr ?? null, draft_better: active?.better ?? 'high',
+    }
+    try { setRes(await api.post<Single>('/api/analysis/factor', body)); setDone(body) }
+    catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
-  useEffect(() => { if (meta?.ready) run() }, [factor, JSON.stringify(common)]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (meta?.ready) run() }, [meta?.ready, factor, active?.expr, active?.better, JSON.stringify(common)]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="space-y-4">
       <Card>
         <div className="flex flex-wrap items-end gap-3">
-          <Field label="因子" className="w-[220px]"><FactorSelect value={factor} onChange={setFactor} /></Field>
+          <Field label="因子" className="w-[220px]"><FactorSelect value={factor} onChange={f => { setEditing(false); setFactor(f) }} /></Field>
+          <Button variant="ghost" onClick={() => setEditing(e => !e)}>修改因子</Button>
           <Field label="方向" className="w-[160px]">
-            <select className="field" value={direction} onChange={e => setDirection(e.target.value)}>
+            <select className="field" disabled={!!active} value={active ? '' : direction} onChange={e => setDirection(e.target.value)}>
               <option value="">默认（{meta?.factors[factor]?.better === 'low' ? '越小越好' : '越大越好'}）</option>
               <option value="high">越大越好</option><option value="low">越小越好</option>
             </select>
@@ -229,10 +241,16 @@ function SingleTab({ common, factor, setFactor }: { common: Common; factor: stri
           <Field label="最低日均成交额(亿)" className="w-[140px]"><input className="field num" type="number" step="0.1" min={0} value={minAmount} onChange={e => setMinAmount(+e.target.value)} /></Field>
           <Button onClick={run} disabled={busy}>{busy ? '计算中…' : '分析'}</Button>
         </div>
-        {meta?.factors[factor]?.expr && <div className="mt-3 text-[12px] text-faint">公式：<code className="font-mono text-muted">{meta.factors[factor].expr}</code></div>}
+        {active && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-warn">正在试算修改后的公式（未保存）：<code className="font-mono">{active.expr}</code>
+            <button className="cursor-pointer text-accent-text hover:underline" onClick={() => setDraft(null)}>还原为原因子</button></div>
+        )}
+        {!active && meta?.factors[factor]?.expr && <div className="mt-3 text-[12px] text-faint">公式：<code className="font-mono text-muted">{meta.factors[factor].expr}</code></div>}
       </Card>
+      {editing && <FactorEditor key={factor} factor={factor} draft={active} onClose={() => setEditing(false)}
+        onRun={d => setDraft({ ...d, of: factor })} onSaved={n => { setDraft(null); setEditing(false); setFactor(n) }} />}
       {err && <ErrorBox error={err} />}
-      {busy && !res ? <Card><Loading text="计算 IC 与分层收益…" /></Card> : res ? <SingleView r={res} /> : <Card><Empty text="选择因子后点击「分析」" /></Card>}
+      {busy && !res ? <Card><Loading text="计算 IC 与分层收益…" /></Card> : res ? <SingleView r={res} members={done && <GroupMembers body={done} label={res.label} />} /> : <Card><Empty text="选择因子后点击「分析」" /></Card>}
     </div>
   )
 }
@@ -250,7 +268,7 @@ function CorrTab({ common }: { common: Common }) {
     try { setRes(await api.post<Corr>('/api/analysis/correlation', { factors: names, universe: common.universe, start: common.start })) }
     catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
-  useEffect(() => { if (meta?.ready) run() }, [common.universe, common.start]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (meta?.ready) run() }, [meta?.ready, common.universe, common.start]) // eslint-disable-line react-hooks/exhaustive-deps
   const data = useMemo(() => res ? res.matrix.flatMap((row, i) => row.map((v, j) => [j, i, v == null ? null : +v.toFixed(2)])) : [], [res])
   const n = res?.labels.length ?? 0
   return (

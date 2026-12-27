@@ -6,10 +6,11 @@ import functools
 import json
 import threading
 import uuid
+from contextvars import ContextVar
 
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import ORJSONResponse
@@ -687,15 +688,14 @@ def financial_deciles(start: dt.date = dt.date(2015, 1, 1), end: dt.date | None 
                       sector: str | None = None, neutral: bool = False):
     """财务指标分层。不传 date：2015 年至今月度调仓的各组年化收益；传 date：吸附到最近的报告期，返回该期截面的区间收益。
     sector 限定行业大类，neutral 为行业内分组。缺少数据的指标返回 available=false。"""
-    from backend.db.conn import data_version
     from backend.fin_deciles import decile_at, decile_returns, nearest_period
-    ver = data_version("financial_report", "fin_extra")
+    tables = ("financial_report", "fin_extra")
     try:
         if date:
-            return _cached_analysis(f"fin_deciles_at:{ver}:{nearest_period(date)}:{sector}:{neutral}",
-                                    lambda: decile_at(date, sector, neutral))
-        return _cached_analysis(f"fin_deciles:{ver}:{start}:{end}:{sector}:{neutral}",
-                                lambda: decile_returns(start, end, sector, neutral))
+            return _cached_analysis(f"fin_deciles_at:{nearest_period(date)}:{sector}:{neutral}",
+                                    lambda: decile_at(date, sector, neutral), tables)
+        return _cached_analysis(f"fin_deciles:{start}:{end}:{sector}:{neutral}",
+                                lambda: decile_returns(start, end, sector, neutral), tables)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -856,7 +856,6 @@ def save_formula(req: FormulaReq):
         con.execute("INSERT INTO custom_factor (name, label, expr, better) VALUES (?, ?, ?, ?)",
                     [req.name, req.label or req.name, req.expr.strip(), req.better])
     invalidate()
-    _analysis_cache.clear()
     return {"ok": True}
 
 
@@ -870,23 +869,40 @@ def delete_formula(name: str):
     with connect(read_only=False) as con:
         con.execute("DELETE FROM custom_factor WHERE name = ?", [name])
     invalidate()
-    _analysis_cache.clear()
     return {"ok": True}
 
 
 # ---------------- 因子分析 ----------------
-_analysis_cache: dict = {}
+_allow_stale: ContextVar[bool] = ContextVar("allow_stale", default=False)
 
 
-def _cached_analysis(key: str, fn):
+class StaleMiddleware:
+    """前端带 X-Allow-Stale 时，数据更新后可先拿到上一次的结果，再自行请求重算。"""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        token = _allow_stale.set(scope["type"] == "http" and dict(scope["headers"]).get(b"x-allow-stale") == b"1")
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _allow_stale.reset(token)
+
+
+app.add_middleware(StaleMiddleware)
+
+
+def _cached_analysis(key: str, fn, tables: tuple[str, ...] = ()) -> Response:
+    """tables: 除因子表外，结果还依赖哪些表。"""
+    from backend import result_cache
     from backend.backtest.universe import _panel_version
+    from backend.db.conn import data_version
     from backend.formula import custom_factors
-    full = f"{current()}|{_panel_version()}|{sorted((k, v['expr']) for k, v in custom_factors().items())}|{key}"
-    if full not in _analysis_cache:
-        if len(_analysis_cache) > 64:
-            _analysis_cache.clear()
-        _analysis_cache[full] = fn()
-    return _analysis_cache[full]
+    formulas = sorted((k, v["expr"], v["better"]) for k, v in custom_factors().items())
+    version = f"{_panel_version()}|{formulas}|{data_version(*tables) if tables else ''}"
+    r = result_cache.cached(f"{current()}|{key}", version, fn, _allow_stale.get())
+    return Response(r.body, media_type="application/json", headers={"X-Result-Time": r.at, "X-Result-Stale": str(int(r.stale))})
 
 
 class AnalysisReq(BaseModel):
@@ -961,6 +977,8 @@ class ScoreboardReq(BaseModel):
     freq: str = "M"
     universe: str = "all"
     neutralize: list[str] = []
+    top_n: int = Field(20, ge=5, le=100)
+    min_amount: float = Field(0.0, ge=0)
 
 
 @app.post("/api/analysis/scoreboard")
@@ -968,7 +986,7 @@ def analysis_scoreboard(req: ScoreboardReq):
     from backend.analysis import factor_scoreboard
     try:
         return _cached_analysis("board:" + req.model_dump_json(), lambda: factor_scoreboard(
-            req.start, req.end, req.universe, req.freq, req.neutralize))
+            req.start, req.end, req.universe, req.freq, req.neutralize, req.top_n, req.min_amount))
     except (ValueError, FormulaError) as e:
         raise HTTPException(400, str(e))
 

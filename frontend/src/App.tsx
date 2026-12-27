@@ -18,6 +18,7 @@ import CbBoard from './pages/CbBoard'
 import Watch from './pages/Watch'
 import Notes from './pages/Notes'
 import Ah from './pages/Ah'
+import { UpdateNotice } from './components/UpdateNotice'
 
 const NAV = [
   { to: '/', label: '市场总览', icon: 'M3 13h4v8H3zM10 8h4v13h-4zM17 3h4v18h-4z' },
@@ -122,6 +123,7 @@ function Shell() {
       <main className="min-w-0 flex-1">
         <MobileNav />
         <div className="mx-auto max-w-[1360px] px-4 py-7 sm:px-8">
+          <UpdateNotice />
           {error && <div className="mb-4"><ErrorBox error={`无法连接后端：${error}`} /></div>}
           {meta && !meta.ready && <div className="mb-4"><ErrorBox error={`数据尚未就绪，请先运行：python -m backend.cli ${byMarket({ cn: 'etl', hk: 'hk', us: 'us' })}`} /></div>}
           {isUs && (

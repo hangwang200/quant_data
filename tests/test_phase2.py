@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from backend.backtest import universe as U
-from backend.backtest.engine import BacktestParams, FactorSpec, run_backtest
+from backend.backtest.engine import BacktestParams, FactorSpec, run_backtest, score_cross_section
 from backend.db.conn import connect, upsert_df
 from backend.formula import FormulaError, base_columns, evaluate, invalidate, validate
 
@@ -192,3 +192,39 @@ def test_top_n_portfolio_uses_highest_scores(synth_db, monkeypatch):
     p = analysis.AnalysisParams(factor="ep", start=synth_db["days"][0])
     s = analysis.analyze_factor(p)["stats"]
     assert s["top_max_drawdown"] == 0 and s["top_annual"] == pytest.approx((1 + 0.11 / 6) ** 12 - 1, abs=1e-5)   # 6 只：5×2% + 1×1%
+
+
+def test_extreme_values_keep_their_order():
+    """截断后不能并列：前几名必须是真正最大的。"""
+    x = pd.Series(np.r_[np.zeros(500) + np.arange(500) * 1e-3, np.arange(100, 0, -1) * 10.0])
+    z = U.winsor_z(x)
+    assert z.max() < 10 and z.nlargest(20).index.tolist() == x.nlargest(20).index.tolist()
+    snap = pd.DataFrame({"code": [f"c{i:03d}" for i in range(600)], "date": pd.Timestamp("2020-01-31").date(), "industry": "A",
+                         "listed_days": 999, "is_st": 0, "close_hfq": 1.0, "float_mv": 1.0, "amount_20": 1.0, "ep": x})
+    p = BacktestParams(factors=[FactorSpec("ep")], top_n=20)
+    assert score_cross_section(snap, p).code.head(3).tolist() == ["c500", "c501", "c502"]
+
+
+def test_scoreboard_top_n_matches_single_factor_page(synth_db, monkeypatch):
+    from backend import analysis
+    from backend.backtest.engine import round_trip_cost
+    codes = [f"c{i:02d}" for i in range(60)]
+    dates = U.signal_dates(synth_db["days"], "M")
+    rng = np.random.default_rng(5)
+    cols = [c for c in U.snapshot_columns(list(analysis.all_factors()))]
+    base = {}
+    for d in dates:
+        df = pd.DataFrame({c: rng.lognormal(0, 1, 60) for c in cols})
+        base[d] = df.assign(code=codes, date=d, name=codes, industry="A", listed_days=999, is_st=0, close_hfq=1.0)
+    P = dict(U.price_panel())
+    n = len(P["cal"])
+    P |= {"codes": codes, "cidx": {c: i for i, c in enumerate(codes)}, "close_ff": np.exp(np.cumsum(rng.normal(0, .01, (n, 60)), axis=0))}
+    monkeypatch.setattr(U, "price_panel", lambda: P)
+    monkeypatch.setattr(U, "load_snapshots", lambda ds, cs: {d: base[d] for d in ds})
+    for neutral in ([], ["size"]):
+        board = {r["factor"]: r for r in analysis.factor_scoreboard(synth_db["days"][0], None, neutralize=neutral)}
+        one = analysis.analyze_factor(analysis.AnalysisParams(factor="ep", start=synth_db["days"][0], neutralize=neutral))
+        t = next(x for x in one["tops"] if x["n"] == 20)
+        for k in ("net_annual", "annual", "max_drawdown", "turnover", "beat", "recent"):
+            assert board["ep"][k] == pytest.approx(t[k], abs=1e-6), (neutral, k)
+        assert board["ep"]["net_annual"] < board["ep"]["annual"] and round_trip_cost() == pytest.approx(0.003)

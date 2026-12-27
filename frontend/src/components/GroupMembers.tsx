@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { Badge, Button, Card, ErrorBox, Loading, Segmented } from './ui'
 import { DataTable, type Col } from './DataTable'
 import { StarButton, useWatch } from './WatchControls'
-import { api, type Row } from '../lib/api'
+import { useAnalysis } from '../lib/hooks'
+import type { Row } from '../lib/api'
 import { useMeta } from '../lib/meta'
 import { fmt, ratio, shortCode, trendClass } from '../lib/format'
 
@@ -18,22 +19,14 @@ export function GroupMembers({ body, label }: { body: Record<string, unknown>; l
   const [pick, setPick] = useState<{ key: string; date: string | null }>({ key, date: null })
   const date = pick.key === key ? pick.date : null
   const [group, setGroup] = useState<number | null>(null)
-  const [data, setData] = useState<Data | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    let live = true
-    setBusy(true); setErr(null)
-    api.post<Data>('/api/analysis/members', { ...JSON.parse(key), date })
-      .then(d => { if (live) setData(d) }).catch(e => { if (live) { setErr((e as Error).message); setData(null) } })
-      .finally(() => { if (live) setBusy(false) })
-    return () => { live = false }
-  }, [key, date])
+  const { data, error: err, busy, run } = useAnalysis<Data>('/api/analysis/members')
+  useEffect(() => { run({ ...JSON.parse(key), date }) }, [key, date, run])
 
   const G = data?.groups ?? 5
   const g = group && group <= G ? group : G
+  // 默认看最好的 20 只；候选很少时不超过总数
   // 后端已按组别、分数从好到差排序，前 N 只就是最前面的 N 行
-  const [top, setTop] = useState(0)
+  const [top, setTop] = useState(20)
   const rows = (top ? (data?.rows ?? []).slice(0, top) : (data?.rows ?? []).filter(r => r.group === g)).map((r, i) => ({ ...r, rank: i + 1 } as Row))
   const mean = (xs: Row[]) => { const v = xs.map(r => r.ret).filter(x => x != null) as number[]; return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null }
   const i = data ? data.dates.indexOf(data.date) : -1   // dates 从新到旧
@@ -66,7 +59,7 @@ export function GroupMembers({ body, label }: { body: Record<string, unknown>; l
             {data.next_date
               ? <>{data.date} 收盘选出，持有到 {data.next_date}：{top ? `前 ${top} 只` : '本组'}平均 <b className={`num ${trendClass(mean(rows))}`}>{ratio(mean(rows), 2, true)}</b>，全部分组平均 <span className="num">{ratio(mean(data.rows), 2, true)}</span></>
               : <>{data.date} 收盘的最新名单，下期收益还没有产生</>}
-            {!body.draft_expr && <>；<button className="cursor-pointer text-accent-text hover:underline" onClick={() => nav(`/backtest?factor=${body.factor}&direction=${body.direction ?? meta?.factors[String(body.factor)]?.better ?? 'high'}&universe=${body.universe}&top=${top || rows.length}`)}>用它做回测（每期买 {top || rows.length} 只）</button></>}
+            {!body.draft_expr && <>；<button className="cursor-pointer text-accent-text hover:underline" onClick={() => nav(`/backtest?factor=${body.factor}&min_amount=${body.min_amount ?? 0}&direction=${body.direction ?? meta?.factors[String(body.factor)]?.better ?? 'high'}&universe=${body.universe}&top=${top || rows.length}`)}>用它做回测（每期买 {top || rows.length} 只）</button></>}
             {!top && rows.some(r => r.is_new) && <>；比上一期新进 {rows.filter(r => r.is_new).length} 只</>}
           </div>
           <DataTable key={`${data.date}-${g}-${top}`} cols={cols} rows={rows} maxHeight={480} onRowClick={r => nav(`/stock/${r.code}`)} />

@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { Button, Card, Empty, ErrorBox, Field, Loading, Segmented } from './ui'
 import { Chart, axisStyle } from './Chart'
 import { FactorSelect } from './FactorSelect'
-import { api, type Row } from '../lib/api'
+import { ResultStatus } from './ResultStatus'
+import type { Row } from '../lib/api'
+import { useAnalysis } from '../lib/hooks'
 import { useMeta } from '../lib/meta'
-import { isCn } from '../lib/market'
 import { useColors } from '../lib/theme'
 import { fmt, isNum, ratio } from '../lib/format'
 
@@ -12,7 +13,7 @@ interface Variant {
   key: string; label: string
   stats: Record<string, any>
   ic: { dates: string[]; values: (number | null)[]; cum: (number | null)[]; ma12: (number | null)[] }
-  quantiles: { dates: string[]; nav: Record<string, (number | null)[]>; long_short: (number | null)[]; universe: (number | null)[]; annual: (number | null)[] }
+  quantiles: { dates: string[]; nav: Record<string, (number | null)[]>; universe: (number | null)[]; annual: (number | null)[] }
   style_corr: (number | null)[]
   sector_corr: { years: number[]; sectors: string[]; matrix: (number | null)[][]; mean: (number | null)[] }
 }
@@ -49,9 +50,8 @@ function Report({ d }: { d: Diag }) {
   const num = { valueFormatter: (x: any) => (isNum(x) ? x.toFixed(3) : '—') }
   const rows: [string, (s: Record<string, any>) => string][] = [
     ['Rank IC 均值', s => fmt(s.ic_mean, 4)], ['年化 ICIR', s => fmt(s.ir_annual, 2)], ['t 值', s => fmt(s.t_stat, 2)],
-    ['IC>0 占比', s => ratio(s.ic_positive, 1)], ...(isCn
-      ? [[`G${G} 年化`, s => ratio(s.top_annual, 2)], [`G${G} 夏普`, s => fmt(s.top_sharpe, 2)], [`G${G} 最大回撤`, s => ratio(s.top_max_drawdown, 1)]] as [string, (s: Record<string, any>) => string][]
-      : [['多空年化', s => ratio(s.ls_annual, 2)], ['多空夏普', s => fmt(s.ls_sharpe, 2)], ['多空最大回撤', s => ratio(s.ls_max_drawdown, 1)]] as [string, (s: Record<string, any>) => string][]),
+    ['IC>0 占比', s => ratio(s.ic_positive, 1)], [`G${G} 年化`, s => ratio(s.top_annual, 2)], [`G${G} 夏普`, s => fmt(s.top_sharpe, 2)],
+    [`G${G} 最大回撤`, s => ratio(s.top_max_drawdown, 1)],
     [`G${G} 超额(vs 池内等权)`, s => ratio(s.top_excess, 2)],
     ['单调性', s => fmt(s.monotonicity, 2)], [`G${G} 换手`, s => ratio(s.top_turnover, 0)],
   ]
@@ -71,11 +71,11 @@ function Report({ d }: { d: Diag }) {
       </Card>
 
       <div className="grid gap-4 xl:grid-cols-2">
-        <Card title={isCn ? `G${G} 净值对比` : '多空净值对比'}>
+        <Card title={`G${G} 净值对比`}>
           <Chart height={280} option={{
             legend: { data: d.variants.map(x => x.label) }, tooltip: num, grid: { left: 8, right: 16, top: 52, bottom: 8, containLabel: true },
             xAxis: cat(v.quantiles.dates), yAxis: { type: 'value', scale: true, ...axisStyle(c) },
-            series: d.variants.map((x, i) => line(x.label, isCn ? x.quantiles.nav[`G${G}`] : x.quantiles.long_short, c.series[i % c.series.length])),
+            series: d.variants.map((x, i) => line(x.label, x.quantiles.nav[`G${G}`], c.series[i % c.series.length])),
           }} />
         </Card>
         <Card title="累计 IC 对比">
@@ -93,10 +93,10 @@ function Report({ d }: { d: Diag }) {
 
       <Card title={`分层收益 · ${G} 组`} extra={<span className="text-[12px] text-faint">G1 最差 → G{G} 最好 · 等权 · 不计成本</span>}>
         <Chart height={320} option={{
-          legend: { data: [...names, ...(isCn ? [] : ['多空']), '池内等权'] }, tooltip: num, xAxis: cat(v.quantiles.dates),
+          legend: { data: [...names, '池内等权'] }, tooltip: num, xAxis: cat(v.quantiles.dates),
           yAxis: { type: 'value', scale: true, ...axisStyle(c) }, dataZoom: [{ type: 'inside' }],
           series: [...names.map((g, i) => line(g, v.quantiles.nav[g], shade(i))),
-            ...(isCn ? [] : [line('多空', v.quantiles.long_short, c.series[1], 2, true)]), line('池内等权', v.quantiles.universe, c.faint, 1.2)],
+            line('池内等权', v.quantiles.universe, c.faint, 1.2)],
         }} />
         <Chart height={200} option={{
           xAxis: cat(names), yAxis: { type: 'value', ...axisStyle(c), name: '年化收益（%）', nameTextStyle: { color: c.faint, fontSize: 11, align: 'left' } },
@@ -145,19 +145,12 @@ export function FactorDiag({ params }: { params: Row }) {
   const first = params.factors?.[0]
   const [factor, setFactor] = useState<string>(first?.name ?? 'ep')
   const [groups, setGroups] = useState(5)
-  const [res, setRes] = useState<Diag | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const run = async () => {
-    setBusy(true); setErr(null)
-    try {
-      setRes(await api.post<Diag>('/api/analysis/diagnose', {
-        factor, groups, direction: params.factors?.find((f: Row) => f.name === factor)?.direction ?? null,
-        universe: params.universe ?? 'all', start: params.start, end: params.end ?? null, freq: params.freq ?? 'M',
-        pool_id: params.pool_id ?? null, expr: params.expr ?? null, min_amount: params.min_amount ?? 0,
-      }))
-    } catch (e) { setErr((e as Error).message); setRes(null) } finally { setBusy(false) }
-  }
+  const { data: res, error: err, busy, run: diagnose, ...status } = useAnalysis<Diag>('/api/analysis/diagnose')
+  const run = () => diagnose({
+    factor, groups, direction: params.factors?.find((f: Row) => f.name === factor)?.direction ?? null,
+    universe: params.universe ?? 'all', start: params.start, end: params.end ?? null, freq: params.freq ?? 'M',
+    pool_id: params.pool_id ?? null, expr: params.expr ?? null, min_amount: params.min_amount ?? 0,
+  })
   return (
     <div className="space-y-4">
       <Card>
@@ -165,11 +158,11 @@ export function FactorDiag({ params }: { params: Row }) {
           <Field label="诊断因子" className="w-[220px]"><FactorSelect value={factor} onChange={setFactor} /></Field>
           <Field label="分组数" className="w-[90px]"><input className="field num" type="number" min={2} max={10} value={groups} onChange={e => setGroups(+e.target.value)} /></Field>
           <Button onClick={run} disabled={busy || !meta}>{busy ? '诊断中…' : '一键诊断'}</Button>
-          <span className="text-[12px] text-faint">沿用本次回测的股票池、起始日期、调仓频率与过滤条件</span>
+          <span className="text-[12px] text-faint">沿用本次回测的股票池、起始日期、调仓频率与过滤条件 <ResultStatus {...status} /></span>
         </div>
       </Card>
       {err && <ErrorBox error={err} />}
-      {busy ? <Card><Loading text="计算四种中性化版本（约 1 分钟，之后有缓存）…" /></Card>
+      {busy ? <Card><Loading text="计算四种中性化版本（约 20 秒，之后直接显示上次结果）…" /></Card>
         : res ? <Report d={res} /> : !err && <Card><Empty text="选择因子后点击「一键诊断」" /></Card>}
     </div>
   )

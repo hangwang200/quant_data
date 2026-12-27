@@ -15,6 +15,9 @@ HK_DB_PATH = Path(os.environ.get("QUANT_HK_DB", DATA_DIR / "hk.duckdb"))
 # 关注列表与公司笔记（SQLite）：用户录入的内容，不随行情库重建或下载而覆盖
 USER_DB_PATH = Path(os.environ.get("QUANT_USER_DB", DATA_DIR / "user.db"))
 
+# 分析结果缓存（SQLite），删掉只会导致重新计算
+CACHE_DB_PATH = Path(os.environ.get("QUANT_CACHE_DB", DATA_DIR / "cache.db"))
+
 # 行情起始日：回测从 2015 开始，多留一年用于计算 120 日动量等回看因子
 PRICE_START = "2014-01-01"
 FIN_START_YEAR = 2013

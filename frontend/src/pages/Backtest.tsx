@@ -33,6 +33,10 @@ const TEMPLATES: { name: string; factors: FactorIn[] }[] = [
   { name: '质量成长', factors: [{ name: 'roe_ann', weight: 1, direction: 'high' }, { name: 'revenue_yoy', weight: 1, direction: 'high' }, { name: 'vol_60', weight: 0.5, direction: 'low' }] },
   { name: '小市值', factors: [{ name: 'float_mv', weight: 1, direction: 'low' }] },
   { name: '红利', factors: [{ name: 'dividend_yield', weight: 1, direction: 'high' }, { name: 'payout_ratio', weight: 0.5, direction: 'high' }, { name: 'vol_60', weight: 0.5, direction: 'low' }] },
+  ...(byMarket({ cn: true, hk: false, us: false }) ? [
+    { name: 'AH 低溢价+低波动', factors: [{ name: 'ah_premium', weight: 1, direction: 'low' as const }, { name: 'vol_60', weight: 1, direction: 'low' as const }] },
+    { name: '股息+低换手', factors: [{ name: 'dividend_yield', weight: 1, direction: 'high' as const }, { name: 'turnover_20', weight: 1, direction: 'low' as const }] },
+  ] : []),
   { name: '反转+低换手', factors: [{ name: 'mom_5', weight: 1, direction: 'low' }, { name: 'turnover_20', weight: 1, direction: 'low' }] },
 ]
 
@@ -224,18 +228,18 @@ export default function Backtest() {
   const [sp] = useSearchParams()
   const pools = useFetch<Pool[]>('/api/pools')
   const history = useFetch<Row[]>('/api/backtests')
-  const [name, setName] = useState(sp.get('factor') ? `${sp.get('factor')} 前${sp.get('top') ?? 30}` : '价值+质量')
+  const [name, setName] = useState(sp.get('factor') ? `${sp.get('factor')} 前${sp.get('top') ?? 20}` : '价值+质量')
   const [factors, setFactors] = useState<FactorIn[]>(() => {
     const f = sp.get('factor'), d = sp.get('direction')   // 从因子分析页带过来
     return f ? [{ name: f, weight: 1, direction: d === 'low' ? 'low' : 'high' }] : TEMPLATES[0].factors
   })
   const [poolId, setPoolId] = useState(sp.get('pool') ?? '')
-  const [topN, setTopN] = useState(Math.min(200, Math.max(1, Number(sp.get('top')) || 30)))
+  const [topN, setTopN] = useState(Math.min(200, Math.max(1, Number(sp.get('top')) || 20)))
   const [freq, setFreq] = useState<'M' | 'W' | 'Q'>('M')
   const [universe, setUniverse] = useState(sp.get('universe') || 'all')
   const [neutral, setNeutral] = useState<string[]>([])
   const [expr, setExpr] = useState('')
-  const [minAmount, setMinAmount] = useState(0)
+  const [minAmount, setMinAmount] = useState(Number(sp.get('min_amount')) || 0)
   const [selected, setSelected] = useState<string[]>([])
   const [cmp, setCmp] = useState<CompareItem[] | null>(null)
   const [start, setStart] = useState('2015-01-01')

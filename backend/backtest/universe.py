@@ -124,13 +124,16 @@ def filter_cross_section(df: pd.DataFrame, d: dt.date, universe: str = "all", ex
 
 
 def winsor_z(x: pd.Series) -> pd.Series:
+    """去极值（3×MAD）并标准化。极端值截断后会大量并列（股息率常有两百多只并列第一），
+    因此按原始值补一个极小的差，保住名次：否则"前 20 只"会变成按代码顺序任取。"""
+    order = x.rank(pct=True) * 1e-7
     med = x.median()
     mad = (x - med).abs().median() * 1.4826
     if not np.isfinite(mad) or mad == 0:
         mad = x.std() or 1.0
     x = x.clip(med - 3 * mad, med + 3 * mad)
     sd = x.std()
-    return (x - x.mean()) / (sd if sd and np.isfinite(sd) else 1.0)
+    return (x - x.mean()) / (sd if sd and np.isfinite(sd) else 1.0) + order
 
 
 def neutralize(z: pd.Series, df: pd.DataFrame, how) -> pd.Series:

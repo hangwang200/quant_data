@@ -165,6 +165,32 @@ def group_members(p: AnalysisParams, date: dt.date | None = None) -> dict:
             "rows": rows, "unit": all_factors()[p.factor].get("unit", "")}
 
 
+def _annual(r: pd.Series, ppy: int):
+    tot = float((1 + r).prod())
+    return tot ** (ppy / len(r)) - 1 if len(r) and tot > 0 else None
+
+
+def _top_portfolio(held: list[tuple[float, set]], n: int, univ: pd.Series, ppy: int) -> dict | None:
+    """每期等权持有分数最高的 n 只。held: 每期 (收益, 持股)，空集合表示当期候选不足、空仓。
+    net_annual 按换手扣除交易成本；beat 为扣成本后跑赢池内等权的年数。有效期数不到一半时返回 None。"""
+    from backend.backtest.engine import round_trip_cost
+    if sum(bool(b) for _, b in held) < max(6, len(held) // 2):
+        return None
+    gross = pd.Series([a for a, _ in held], index=univ.index)
+    swap = [1.0 if not w else 1 - len(q & w) / n if q else 0.0 for w, q in zip([set()] + [b for _, b in held[:-1]], [b for _, b in held])]
+    net = gross - np.array(swap) * round_trip_cost()
+    base, a = _annual(univ, ppy), _annual(net, ppy)
+    nav = (1 + net).cumprod()
+    years = [d.year for d in univ.index]
+    by = lambda x: x.groupby(years).apply(lambda v: (1 + v).prod() - 1)  # noqa: E731
+    recent = net.iloc[-3 * ppy:]
+    return {"annual": _clean(_annual(gross, ppy)), "net_annual": _clean(a),
+            "excess": _clean(a - base) if a is not None and base is not None else None,
+            "max_drawdown": _clean((nav / nav.cummax().clip(lower=1) - 1).min()), "win": _clean((net > univ).mean()),
+            "turnover": _clean(np.mean(swap[1:])) if len(swap) > 1 else None, "swaps": _clean(np.mean(swap[1:]) * n) if len(swap) > 1 else None,
+            "beat": int((by(net) > by(univ)).sum()), "years": len(set(years)), "recent": _clean(_annual(recent, ppy))}
+
+
 def analyze_factor(p: AnalysisParams, keep: dict | None = None) -> dict:
     """keep 非空时写入 keep["panel"]（各有效信号日的因子截面），供诊断面板复用。"""
     if p.factor not in all_factors():
@@ -226,16 +252,7 @@ def analyze_factor(p: AnalysisParams, keep: dict | None = None) -> dict:
     def mdd(navs: pd.Series):
         return float((navs / navs.cummax() - 1).min())
 
-    tops = []
-    for n in TOP_NS:
-        r = pd.Series([a for a, _ in best[n]], index=dates)
-        held = [b for _, b in best[n]]
-        if sum(map(bool, held)) < max(6, len(dates) // 2):
-            continue
-        a, turn = ann(r), [1 - len(q & w) / n for w, q in zip(held[:-1], held[1:]) if w and q]
-        tops.append({"n": n, "annual": _clean(a), "excess": _clean(a - ann(univ)) if a is not None and ann(univ) is not None else None,
-                     "max_drawdown": _clean(mdd((1 + r).cumprod())), "win": _clean((r > univ).mean()),
-                     "turnover": _clean(np.mean(turn)) if turn else None})
+    tops = [{"n": n, **t} for n in TOP_NS if (t := _top_portfolio(best[n], n, univ, ppy))]
 
     # 行情结束日（最后一期前瞻收益的终点）作为曲线末端
     end_dates = [str(sig[sig.index(d) + 1]) for d in dates]
@@ -320,54 +337,61 @@ def factor_correlation(names: list[str], start: dt.date, end: dt.date | None, un
 
 
 def factor_scoreboard(start: dt.date, end: dt.date | None, universe: str = "all", freq: str = "M",
-                      neutralize: list[str] | None = None, groups: int = 5) -> list[dict]:
-    """全部因子一次性计算 IC / IR / 多空收益，用于因子看板排序。"""
-    names = list(all_factors())
+                      neutralize: list[str] | None = None, top_n: int = 20, min_amount: float = 0.0) -> list[dict]:
+    """每个因子"每期只买分数最高的 top_n 只"的表现，附 IC。口径与单因子页的"只买前几只"相同。"""
+    meta = all_factors()
     P, sig = _setup(start, end, freq)
-    fwd = _forward_returns(P, sig)
-    p_like = AnalysisParams(factor=names[0], universe=universe, neutralize=neutralize or [])
-    ok_names = []
-    for n in names:  # 跳过计算出错的公式因子
+    names = []
+    for n in meta:  # 跳过计算出错的公式因子
         try:
             U.snapshot_columns([n])
-            ok_names.append(n)
+            names.append(n)
         except Exception:  # noqa: BLE001
             pass
-    panel = _factor_panel(p_like, ok_names, sig)
-    dates = [d for d in sig[:-1] if d in panel]
+    p = AnalysisParams(factor=names[0], universe=universe, neutralize=neutralize or [], min_amount=min_amount)
+    if p.neutralize:
+        panel = _factor_panel(p, names, sig)
+        cross = {d: (z.code.to_numpy(), {n: z[n].to_numpy(dtype=float) for n in names}) for d, z in panel.items()}
+    else:   # 不做中性化时，去极值标准化不改变名次，直接用原始值排序，省去大部分计算
+        sign, snaps, cross = {n: U.factor_sign(n) for n in names}, U.load_snapshots(sig, U.snapshot_columns(names)), {}
+        for d in sig:
+            if d not in snaps:
+                continue
+            df = U.filter_cross_section(snaps[d], d, universe, p.exclude_st, p.min_listed_days, min_amount=min_amount)
+            df = materialize(df, names, by=None)
+            if len(df) >= 20:
+                cross[d] = (df.code.to_numpy(), {n: df[n].to_numpy(dtype=float) * sign[n] for n in names})
+    dates = [d for d in sig[:-1] if d in cross]
+    if len(dates) < 6:
+        raise ValueError("有效截面不足（检查股票池或过滤条件）")
+    cf, didx, cidx = P["close_ff"], P["didx"], P["cidx"]
     ppy = PERIODS_PER_YEAR.get(freq, 12)
-    meta = all_factors()
-    rows = []
-    for n in ok_names:
-        ics, ls, best = [], [], []
-        for d in dates:
-            z = panel[d]
-            x = z[n].values
-            y = fwd[d].reindex(z.code).values
-            ics.append(_rank_ic(x, y))
+    ics, held, univ = {n: [] for n in names}, {n: [] for n in names}, []
+    for d in dates:
+        codes, xs = cross[d]
+        j = np.fromiter((cidx[c] for c in codes), dtype=int, count=len(codes))
+        i0, i1 = didx[d], didx[sig[sig.index(d) + 1]]
+        with np.errstate(all="ignore"):
+            y = cf[i1, j].astype(float) / cf[i0, j].astype(float) - 1
+        univ.append(float(np.nanmean(y)))
+        for n in names:
+            x = xs[n]
             m = np.isfinite(x) & np.isfinite(y)
-            if m.sum() >= groups * 3:
-                q = pd.qcut(pd.Series(x[m]).rank(method="first"), groups, labels=False).values
-                yy = y[m]
-                best.append(float(yy[q == groups - 1].mean()))
-                ls.append(best[-1] - float(yy[q == 0].mean()))
-            else:
-                ls.append(0.0)
-                best.append(0.0)
-        icv = pd.Series(ics).dropna()
-        lsr = pd.Series(ls)
-        tot, top = float((1 + lsr).prod()), float((1 + pd.Series(best)).prod())
-        std = icv.std()
-        rows.append({
-            "factor": n, "label": meta[n]["label"], "group": meta[n]["group"], "better": meta[n]["better"],
-            "ic_mean": _clean(icv.mean()), "ir": _clean(icv.mean() / std) if std else None,
-            "ir_annual": _clean(icv.mean() / std * np.sqrt(ppy)) if std else None,
-            "ic_positive": _clean((icv > 0).mean()),
-            "t_stat": _clean(icv.mean() / std * np.sqrt(len(icv))) if std else None,
-            "ls_annual": _clean(tot ** (ppy / len(lsr)) - 1) if len(lsr) and tot > 0 else None,
-            "top_annual": _clean(top ** (ppy / len(best)) - 1) if best and top > 0 else None,
-            "periods": len(icv),
-            "spark": [_clean(v) for v in pd.Series(ics).fillna(0).cumsum()],
-        })
-    rows.sort(key=lambda r: -(abs(r["ir"]) if r["ir"] is not None else -1))
+            idx = np.flatnonzero(m)
+            ics[n].append(_rank_ic(x, y))
+            if len(idx) < 2 * top_n:
+                held[n].append((0.0, set()))
+                continue
+            best = idx[np.argsort(-x[idx], kind="stable")[:top_n]]
+            held[n].append((float(y[best].mean()), set(codes[best])))
+    base = pd.Series(univ, index=dates)
+    rows = []
+    for n in names:
+        ic = pd.Series(ics[n]).dropna()
+        std = ic.std()
+        rows.append({"factor": n, "label": meta[n]["label"], "group": meta[n]["group"], "better": meta[n]["better"], "top_n": top_n,
+                     "ic_mean": _clean(ic.mean()), "t_stat": _clean(ic.mean() / std * np.sqrt(len(ic))) if std else None,
+                     "universe_annual": _clean(_annual(base, ppy)), "periods": len(dates), "start": str(dates[0]), "end": str(sig[-1]),
+                     **(_top_portfolio(held[n], top_n, base, ppy) or {})})
+    rows.sort(key=lambda r: -(r["net_annual"] if r.get("net_annual") is not None else -9))
     return rows

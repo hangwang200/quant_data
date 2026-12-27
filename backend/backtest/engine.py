@@ -65,6 +65,12 @@ def _stamp(d: dt.date) -> float:
     return 0.0005 if d >= STAMP_CUT else 0.001
 
 
+def round_trip_cost() -> float:
+    """换一只股票（卖旧买新）的大致成本，与回测默认设置一致：双边佣金和滑点 + 当前印花税。"""
+    commission = 0.00025 if market.current() == "cn" else 0.0
+    return 2 * (commission + 0.001) + _stamp(dt.date.today())
+
+
 def score_cross_section(snap: pd.DataFrame, p: BacktestParams, d: dt.date | None = None) -> pd.DataFrame:
     """对单个截面：过滤 → 去极值标准化(→中性化) → 加权打分。返回按得分降序的 DataFrame。"""
     d = d or (snap.date.iloc[0] if len(snap) else dt.date.today())
@@ -77,7 +83,7 @@ def score_cross_section(snap: pd.DataFrame, p: BacktestParams, d: dt.date | None
     if df.empty:
         return df.assign(score=pd.Series(dtype=float))
     score = U.composite_score(df, [(f.name, f.weight, f.direction) for f in p.factors], p.neutralize)
-    return df.assign(score=score).sort_values("score", ascending=False)
+    return df.assign(score=score).sort_values("score", ascending=False, kind="stable")
 
 
 def run_backtest(p: BacktestParams, trace: dict | None = None) -> dict:

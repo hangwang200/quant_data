@@ -162,3 +162,33 @@ def test_group_members_match_quantile_returns(synth_db, monkeypatch):
     assert formula.DRAFT not in formula.all_factors()
     assert c.post("/api/analysis/members", json=body | {"draft_expr": "nope + 1"}).status_code == 400
     assert c.post("/api/analysis/members", json=body | {"draft_expr": "draft + 1"}).status_code == 400
+
+
+def test_top_and_bottom_functions():
+    from backend.formula import FormulaError, evaluate, validate
+    df = pd.DataFrame({"date": ["a"] * 4 + ["b"] * 3, "ep": [1.0, 3, 3, np.nan, 5, 4, 9], "roe_ann": [1.0, 2, 3, 4, 5, 6, 7]})
+    assert evaluate("top(ep, 1)", df).fillna(-1).tolist() == [0, 1, 0, -1, 0, 0, 1]      # 按日期分别取；并列取靠前；缺失仍缺失
+    assert evaluate("bottom(ep, 2)", df).fillna(-1).tolist() == [1, 1, 0, -1, 1, 1, 0]
+    assert evaluate("where(top(roe_ann, 2), ep, 1 / 0)", df, by=None).dropna().tolist() == [4, 9]
+    for bad in ("top(ep, 0)", "top(ep, 2.5)", "top(ep, roe_ann)", "top(ep)"):
+        with pytest.raises(FormulaError):
+            validate(bad)
+
+
+def test_top_n_portfolio_uses_highest_scores(synth_db, monkeypatch):
+    from backend import analysis
+    codes = [f"c{i:02d}" for i in range(30)]
+    dates = U.signal_dates(synth_db["days"], "M")
+    base = {d: pd.DataFrame({"code": codes, "date": d, "name": codes, "industry": "A", "listed_days": 999, "is_st": 0, "close_hfq": 1.0,
+                             "float_mv": 1.0, "amount_20": 1.0, "ep": np.arange(30.0)}) for d in dates}
+    ret = pd.Series([0.0] * 20 + [0.01] * 5 + [0.02] * 5, index=codes)     # 分数最高的 5 只每期涨 2%，其次 5 只涨 1%
+    monkeypatch.setattr(U, "load_snapshots", lambda ds, cols: {d: base[d] for d in ds})
+    monkeypatch.setattr(analysis, "_forward_returns", lambda P, sig: {d: ret for d in sig[:-1]})
+    t = {x["n"]: x for x in analysis.analyze_factor(analysis.AnalysisParams(factor="ep", start=synth_db["days"][0]))["tops"]}
+    assert set(t) == {5, 10}                       # 只有 30 只候选，前 20 只没有意义
+    assert t[5]["annual"] == pytest.approx(1.02 ** 12 - 1, abs=1e-5) and t[10]["annual"] == pytest.approx(1.015 ** 12 - 1, abs=1e-5)
+    assert t[5]["turnover"] == 0 and t[5]["win"] == 1
+    # 最好一组自身的表现，单因子页与因子看板口径一致
+    p = analysis.AnalysisParams(factor="ep", start=synth_db["days"][0])
+    s = analysis.analyze_factor(p)["stats"]
+    assert s["top_max_drawdown"] == 0 and s["top_annual"] == pytest.approx((1 + 0.11 / 6) ** 12 - 1, abs=1e-5)   # 6 只：5×2% + 1×1%

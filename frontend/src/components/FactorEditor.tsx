@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, ErrorBox, Field, Segmented } from './ui'
 import { FactorSelect, FormulaInput } from './FactorSelect'
+import { FormulaExamples, SCORE_EXAMPLES } from './FormulaExamples'
 import { api } from '../lib/api'
 import { useMeta } from '../lib/meta'
 
@@ -20,7 +21,7 @@ export function FactorEditor({ factor, draft, onRun, onClose, onSaved }: {
   const [add, setAdd] = useState('roe_ann')
   const [name, setName] = useState(own?.expr ? factor : '')
   const [label, setLabel] = useState(own?.expr ? own.label : '')
-  const [check, setCheck] = useState<{ ok: boolean; error?: string; coverage?: number; n?: number } | null>(null)
+  const [check, setCheck] = useState<{ ok: boolean; error?: string; coverage?: number; n?: number; is_bool?: boolean } | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
   // 标准化后按各自方向加权："越小越好"的因子自动取负，合成分越大越好
@@ -30,6 +31,8 @@ export function FactorEditor({ factor, draft, onRun, onClose, onSaved }: {
     return `${i ? (w < 0 ? ' - ' : ' + ') : w < 0 ? '-' : ''}${Math.abs(w)} * zscore(${t.factor})`
   }).join('')
   const cur: Draft = mode === 'mix' ? { expr: mixed, better: 'high' } : { expr: expr.trim(), better }
+  // 分组至少要有几十只股票，且分数要有高低之分
+  const few = check?.ok && (check.is_bool || (check.coverage ?? 0) < 30)
   const valid = mode === 'mix' ? !bad && terms.length > 0 : !!cur.expr
 
   useEffect(() => {
@@ -73,12 +76,13 @@ export function FactorEditor({ factor, draft, onRun, onClose, onSaved }: {
           <FormulaInput value={expr} onChange={setExpr} rows={2} placeholder="例如：rank(ep) - rank(ah_premium)" />
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">方向<Segmented value={better} onChange={setBetter} options={[{ value: 'high', label: '越大越好' }, { value: 'low', label: '越小越好' }]} />
             <FactorSelect className="w-[200px]" value={add} aria-label="插入因子" onChange={setAdd} /><Button variant="ghost" className="h-8" onClick={() => setExpr(e => `${e}${e && !e.endsWith(' ') ? ' ' : ''}${add}`)}>插入</Button>
-            <span className="text-faint">可用 rank、zscore、行业内排名等函数，完整说明见「公式因子」页</span></div>
+            <span className="text-faint">可用 rank、zscore、top、行业内排名等函数，完整说明见「公式因子」页</span></div>
+          <FormulaExamples items={SCORE_EXAMPLES} onPick={e => { setExpr(e.expr); setBetter(e.better ?? 'high') }} note="想只买前 5 / 前 10 只：这里照常写打分公式，试算后看下方的「只买前几只」和「分组股票」里的前 5、前 10。" />
         </div>
       )}
-      <div className="mt-2 min-h-5 text-[12px]">{check && valid && (check.ok ? <span className="text-down">✓ 有效，最新一天有 {check.coverage} / {check.n} 只股票有值</span> : <span className="text-up">✗ {check.error}</span>)}</div>
+      <div className="mt-2 min-h-5 text-[12px]">{check && valid && (check.ok ? <span className={few ? 'text-warn' : 'text-down'}>✓ 有效，最新一天有 {check.coverage} / {check.n} 只股票有值{few && (check.is_bool ? '。但结果只有 1 和 0，没有高低之分，不能分组试算；它适合填到选股器或回测的「过滤公式」' : '。股票太少，不能分组试算')}</span> : <span className="text-up">✗ {check.error}</span>)}</div>
       <div className="mt-2 flex flex-wrap items-end gap-3 border-t border-line pt-3">
-        <Button disabled={!valid || !check?.ok} onClick={() => onRun(cur)}>试算</Button>
+        <Button disabled={!valid || !check?.ok || few} onClick={() => onRun(cur)}>试算</Button>
         <span className="h-6 border-l border-line" />
         <Field label="标识名（小写英文）" className="w-[160px]"><input className="field font-mono" value={name} placeholder="my_factor" onChange={e => setName(e.target.value.toLowerCase())} /></Field>
         <Field label="显示名称" className="w-[160px]"><input className="field" value={label} placeholder="我的因子" onChange={e => setLabel(e.target.value)} /></Field>

@@ -17,6 +17,7 @@ import pandas as pd
 from backend.backtest import universe as U
 from backend.formula import all_factors, materialize
 
+TOP_NS = (5, 10, 20)      # "只买前 N 只"的组合
 PERIODS_PER_YEAR = {"W": 52, "M": 12, "Q": 4}
 
 
@@ -183,6 +184,7 @@ def analyze_factor(p: AnalysisParams, keep: dict | None = None) -> dict:
     ppy = PERIODS_PER_YEAR[p.freq]
     ic, coverage, grp_ret, top_sets, turnover = [], [], [], [], []
     G = max(2, min(int(p.groups), 10))
+    best: dict[int, list] = {n: [] for n in TOP_NS}     # 每期 (收益, 持股集合)
     for d in dates:
         z = panel[d]
         x = z[p.factor].values
@@ -190,6 +192,10 @@ def analyze_factor(p: AnalysisParams, keep: dict | None = None) -> dict:
         ic.append(_rank_ic(x, y))
         m = np.isfinite(x) & np.isfinite(y)
         coverage.append(int(m.sum()))
+        order = np.flatnonzero(m)[np.argsort(-x[m], kind="stable")]
+        for n in TOP_NS:   # 候选不到 2N 只时，"前 N 只"没有挑选的意义
+            i = order[:n] if len(order) >= 2 * n else order[:0]
+            best[n].append((float(y[i].mean()) if len(i) else 0.0, set(z.code.values[i])))
         if m.sum() >= G * 3:
             q = pd.Series(_groups(x[m], G))
             yr = pd.Series(y[m])
@@ -219,6 +225,17 @@ def analyze_factor(p: AnalysisParams, keep: dict | None = None) -> dict:
 
     def mdd(navs: pd.Series):
         return float((navs / navs.cummax() - 1).min())
+
+    tops = []
+    for n in TOP_NS:
+        r = pd.Series([a for a, _ in best[n]], index=dates)
+        held = [b for _, b in best[n]]
+        if sum(map(bool, held)) < max(6, len(dates) // 2):
+            continue
+        a, turn = ann(r), [1 - len(q & w) / n for w, q in zip(held[:-1], held[1:]) if w and q]
+        tops.append({"n": n, "annual": _clean(a), "excess": _clean(a - ann(univ)) if a is not None and ann(univ) is not None else None,
+                     "max_drawdown": _clean(mdd((1 + r).cumprod())), "win": _clean((r > univ).mean()),
+                     "turnover": _clean(np.mean(turn)) if turn else None})
 
     # 行情结束日（最后一期前瞻收益的终点）作为曲线末端
     end_dates = [str(sig[sig.index(d) + 1]) for d in dates]
@@ -252,6 +269,8 @@ def analyze_factor(p: AnalysisParams, keep: dict | None = None) -> dict:
         "ic_positive": (icv > 0).mean(), "ic_abs_gt_002": (icv.abs() > 0.02).mean(),
         "ls_annual": ann(ls), "ls_max_drawdown": mdd(ls_nav), "ls_sharpe":
             ls.mean() / ls.std() * np.sqrt(ppy) if ls.std() else None,
+        "top_max_drawdown": mdd(nav[f"G{G}"]), "top_sharpe":
+            gr[f"G{G}"].mean() / gr[f"G{G}"].std() * np.sqrt(ppy) if gr[f"G{G}"].std() else None,
         "top_annual": group_ann[-1], "bottom_annual": group_ann[0], "universe_annual": ann(univ),
         "top_excess": (group_ann[-1] - ann(univ)) if group_ann[-1] is not None and ann(univ) is not None else None,
         "monotonicity": mono, "top_turnover": float(np.mean(turnover)) if turnover else None,
@@ -270,6 +289,7 @@ def analyze_factor(p: AnalysisParams, keep: dict | None = None) -> dict:
                       "universe": [1.0] + [_clean(v) for v in univ_nav],
                       "annual": [_clean(v) for v in group_ann]},
         "decay": decay,
+        "tops": tops,
         "yearly": yearly,
         "coverage": coverage,
     }
@@ -319,7 +339,7 @@ def factor_scoreboard(start: dt.date, end: dt.date | None, universe: str = "all"
     meta = all_factors()
     rows = []
     for n in ok_names:
-        ics, ls = [], []
+        ics, ls, best = [], [], []
         for d in dates:
             z = panel[d]
             x = z[n].values
@@ -329,12 +349,14 @@ def factor_scoreboard(start: dt.date, end: dt.date | None, universe: str = "all"
             if m.sum() >= groups * 3:
                 q = pd.qcut(pd.Series(x[m]).rank(method="first"), groups, labels=False).values
                 yy = y[m]
-                ls.append(float(yy[q == groups - 1].mean() - yy[q == 0].mean()))
+                best.append(float(yy[q == groups - 1].mean()))
+                ls.append(best[-1] - float(yy[q == 0].mean()))
             else:
                 ls.append(0.0)
+                best.append(0.0)
         icv = pd.Series(ics).dropna()
         lsr = pd.Series(ls)
-        tot = float((1 + lsr).prod())
+        tot, top = float((1 + lsr).prod()), float((1 + pd.Series(best)).prod())
         std = icv.std()
         rows.append({
             "factor": n, "label": meta[n]["label"], "group": meta[n]["group"], "better": meta[n]["better"],
@@ -343,6 +365,7 @@ def factor_scoreboard(start: dt.date, end: dt.date | None, universe: str = "all"
             "ic_positive": _clean((icv > 0).mean()),
             "t_stat": _clean(icv.mean() / std * np.sqrt(len(icv))) if std else None,
             "ls_annual": _clean(tot ** (ppy / len(lsr)) - 1) if len(lsr) and tot > 0 else None,
+            "top_annual": _clean(top ** (ppy / len(best)) - 1) if best and top > 0 else None,
             "periods": len(icv),
             "spark": [_clean(v) for v in pd.Series(ics).fillna(0).cumsum()],
         })

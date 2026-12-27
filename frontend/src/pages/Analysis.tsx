@@ -10,6 +10,7 @@ import { Spark } from '../components/Spark'
 import { TimeRange, sliceWindow, type Win } from '../components/TimeRange'
 import { api, type Row } from '../lib/api'
 import { useFetch } from '../lib/hooks'
+import { isCn } from '../lib/market'
 import { factorLabel, useMeta } from '../lib/meta'
 import { useColors } from '../lib/theme'
 import { fmt, isNum, ratio, trendClass } from '../lib/format'
@@ -23,11 +24,14 @@ interface Single {
   ic: { dates: string[]; values: (number | null)[]; cum: (number | null)[]; ma12: (number | null)[] }
   quantiles: { dates: string[]; nav: Record<string, (number | null)[]>; long_short: (number | null)[]; universe: (number | null)[]; annual: (number | null)[] }
   decay: { lag: number; ic: number | null }[]
+  tops: { n: number; annual: number | null; excess: number | null; max_drawdown: number | null; win: number | null; turnover: number | null }[]
   yearly: { year: number; ic: number | null; ls_return: number | null; top_return: number | null }[]
 }
 interface Corr { factors: string[]; labels: string[]; matrix: (number | null)[][]; samples: number }
 
 const FREQ = [{ value: 'W' as const, label: '周' }, { value: 'M' as const, label: '月' }, { value: 'Q' as const, label: '季' }]
+/** A 股融券做空受限，多空收益没有参考意义：只看做多最好一组的表现 */
+const LONG_SHORT = !isCn
 const DEFAULT_CORR = ['ep', 'bp', 'dividend_yield', 'roe_ann', 'gross_margin', 'revenue_yoy', 'mom_20', 'mom_12_1', 'vol_60', 'turnover_20', 'float_mv', 'beta_60']
 
 /** 从浅到深的单色相序列（G1 最浅 = 最差，GN 最深 = 最好） */
@@ -76,7 +80,8 @@ function Board({ common, onPick }: { common: Common; onPick: (f: string) => void
     { key: 'ir_annual', label: '年化 ICIR', align: 'right', render: r => <Badge tone={irTone(r.ir_annual)}><span className="num">{fmt(r.ir_annual, 2)}</span></Badge> },
     { key: 'ic_positive', label: 'IC>0 占比', align: 'right', render: r => ratio(r.ic_positive, 0) },
     { key: 't_stat', label: 't 值', align: 'right', render: r => <span className={isNum(r.t_stat) && Math.abs(r.t_stat) >= 2 ? 'font-semibold' : 'text-muted'}>{fmt(r.t_stat, 2)}</span> },
-    { key: 'ls_annual', label: '多空年化', align: 'right', render: r => <span className={trendClass(r.ls_annual)}>{ratio(r.ls_annual, 1, true)}</span> },
+    { key: 'top_annual', label: 'G5 年化', align: 'right', render: r => <span className={trendClass(r.top_annual)}>{ratio(r.top_annual, 1, true)}</span> },
+    ...(LONG_SHORT ? [{ key: 'ls_annual', label: '多空年化', align: 'right' as const, render: (r: Row) => <span className={trendClass(r.ls_annual)}>{ratio(r.ls_annual, 1, true)}</span> }] : []),
     { key: 'spark', label: '累计 IC', sortable: false, render: r => <Spark values={r.spark} /> },
   ]
   return (
@@ -109,10 +114,26 @@ function SingleView({ r, members }: { r: Single; members?: ReactNode }) {
         <StatTile label="Rank IC 均值" value={fmt(s.ic_mean, 4)} cls={trendClass(s.ic_mean)} sub={`标准差 ${fmt(s.ic_std, 3)}`} />
         <StatTile label="年化 ICIR" value={fmt(s.ir_annual, 2)} sub={`单期 IR ${fmt(s.ir, 3)}`} />
         <StatTile label="IC>0 占比" value={ratio(s.ic_positive, 1)} sub={`t 值 ${fmt(s.t_stat, 2)}`} />
-        <StatTile label="多空年化" value={ratio(s.ls_annual, 2, true)} cls={trendClass(s.ls_annual)} sub={`夏普 ${fmt(s.ls_sharpe, 2)} · 回撤 ${ratio(s.ls_max_drawdown, 1)}`} />
-        <StatTile label={`G${G} 超额(vs 池内等权)`} value={ratio(s.top_excess, 2, true)} cls={trendClass(s.top_excess)} sub={`G${G} 年化 ${ratio(s.top_annual, 1)}`} />
+        {LONG_SHORT
+          ? <StatTile label="多空年化" value={ratio(s.ls_annual, 2, true)} cls={trendClass(s.ls_annual)} sub={`夏普 ${fmt(s.ls_sharpe, 2)} · 回撤 ${ratio(s.ls_max_drawdown, 1)}`} />
+          : <StatTile label={`G${G} 年化`} value={ratio(s.top_annual, 2, true)} cls={trendClass(s.top_annual)} sub={`夏普 ${fmt(s.top_sharpe, 2)} · 回撤 ${ratio(s.top_max_drawdown, 1)}`} />}
+        <StatTile label={`G${G} 超额(vs 池内等权)`} value={ratio(s.top_excess, 2, true)} cls={trendClass(s.top_excess)} sub={LONG_SHORT ? `G${G} 年化 ${ratio(s.top_annual, 1)}` : `池内等权年化 ${ratio(s.universe_annual, 1)}`} />
         <StatTile label="单调性" value={fmt(s.monotonicity, 2)} sub={`G${G} 换手 ${ratio(s.top_turnover, 0)} · 覆盖 ${fmt(s.avg_coverage, 0)} 只`} />
       </div>
+
+      {r.tops.length > 0 && (
+        <Card title="只买前几只" extra={<span className="text-[12px] text-faint">每期买分数最高的 N 只，等权，不计成本</span>}>
+          <DataTable rowKey="n" rows={r.tops as Row[]} cols={[
+            { key: 'n', label: '持股', render: x => <b>前 {x.n} 只</b> },
+            { key: 'annual', label: '年化收益', align: 'right', render: x => <span className={trendClass(x.annual)}>{ratio(x.annual, 1, true)}</span> },
+            { key: 'excess', label: '超额(vs 池内等权)', align: 'right', render: x => <span className={trendClass(x.excess)}>{ratio(x.excess, 1, true)}</span> },
+            { key: 'max_drawdown', label: '最大回撤', align: 'right', render: x => ratio(x.max_drawdown, 1) },
+            { key: 'win', label: '跑赢池内等权的期数', align: 'right', render: x => ratio(x.win, 0) },
+            { key: 'turnover', label: '每期换手', align: 'right', render: x => ratio(x.turnover, 0) },
+          ]} />
+          <p className="mt-2 text-[12px] text-faint">持股越少，结果越受个别股票影响，越可能是运气；请和 G{G} 一起看。</p>
+        </Card>
+      )}
 
       {members}
 
@@ -140,7 +161,7 @@ function SingleView({ r, members }: { r: Single; members?: ReactNode }) {
 
       <Card title={`分层回测 · ${G} 组`} extra={<div className="flex items-center gap-3"><span className="text-[12px] text-faint">G1 最差 → G{G} 最好 · 等权 · 不计成本</span>{range}</div>}>
         <Chart height={380} option={{
-          legend: { data: [...qNames, '多空', '池内等权'] },
+          legend: { data: [...qNames, ...(LONG_SHORT ? ['多空'] : []), '池内等权'] },
           xAxis: { type: 'category', data: qw.dates, ...axisStyle(c), splitLine: { show: false } },
           yAxis: { type: 'value', scale: true, ...axisStyle(c) },
           dataZoom: [{ type: 'inside' }],
@@ -151,7 +172,7 @@ function SingleView({ r, members }: { r: Single; members?: ReactNode }) {
               lineStyle: { width: i === G - 1 || i === 0 ? 2 : 1.4, color: colors[i] }, itemStyle: { color: colors[i] },
               endLabel: i === G - 1 || i === 0 ? { show: true, formatter: g, color: c.muted, fontSize: 11 } : undefined,
             })),
-            { name: '多空', type: 'line', data: qw.series.__ls, showSymbol: false, lineStyle: { width: 2, color: c.series[1], type: 'dashed' }, itemStyle: { color: c.series[1] } },
+            ...(LONG_SHORT ? [{ name: '多空', type: 'line' as const, data: qw.series.__ls, showSymbol: false, lineStyle: { width: 2, color: c.series[1], type: 'dashed' as const }, itemStyle: { color: c.series[1] } }] : []),
             { name: '池内等权', type: 'line', data: qw.series.__u, showSymbol: false, lineStyle: { width: 1.2, color: c.faint }, itemStyle: { color: c.faint } },
           ],
           grid: { left: 8, right: 40, top: 36, bottom: 8, containLabel: true },
@@ -186,7 +207,7 @@ function SingleView({ r, members }: { r: Single; members?: ReactNode }) {
           { key: 'year', label: '年份' },
           { key: 'ic', label: 'IC 均值', align: 'right', render: x => <span className={trendClass(x.ic)}>{fmt(x.ic, 4)}</span> },
           { key: 'top_return', label: `G${G} 收益`, align: 'right', render: x => <span className={trendClass(x.top_return)}>{ratio(x.top_return, 1, true)}</span> },
-          { key: 'ls_return', label: '多空收益', align: 'right', render: x => <span className={trendClass(x.ls_return)}>{ratio(x.ls_return, 1, true)}</span> },
+          ...(LONG_SHORT ? [{ key: 'ls_return', label: '多空收益', align: 'right' as const, render: (x: Row) => <span className={trendClass(x.ls_return)}>{ratio(x.ls_return, 1, true)}</span> }] : []),
         ]} />
       </Card>
     </div>

@@ -5,6 +5,7 @@ import { Badge, Button, Card, Empty, ErrorBox, Field, Loading, PageHeader, Segme
 import { Chart, axisStyle } from '../components/Chart'
 import { DataTable } from '../components/DataTable'
 import { RiskPanel, type Risk } from '../components/RiskPanel'
+import { FILTER_EXAMPLES, FormulaExamples } from '../components/FormulaExamples'
 import { FactorSelect, FormulaInput, NeutralToggle, UniverseSelect } from '../components/FactorSelect'
 import { TimeRange, drawdown, sliceWindow, windowBounds, type Win } from '../components/TimeRange'
 import { api, type Row } from '../lib/api'
@@ -223,12 +224,15 @@ export default function Backtest() {
   const [sp] = useSearchParams()
   const pools = useFetch<Pool[]>('/api/pools')
   const history = useFetch<Row[]>('/api/backtests')
-  const [name, setName] = useState('价值+质量')
-  const [factors, setFactors] = useState<FactorIn[]>(TEMPLATES[0].factors)
+  const [name, setName] = useState(sp.get('factor') ? `${sp.get('factor')} 前${sp.get('top') ?? 30}` : '价值+质量')
+  const [factors, setFactors] = useState<FactorIn[]>(() => {
+    const f = sp.get('factor'), d = sp.get('direction')   // 从因子分析页带过来
+    return f ? [{ name: f, weight: 1, direction: d === 'low' ? 'low' : 'high' }] : TEMPLATES[0].factors
+  })
   const [poolId, setPoolId] = useState(sp.get('pool') ?? '')
-  const [topN, setTopN] = useState(30)
+  const [topN, setTopN] = useState(Math.min(200, Math.max(1, Number(sp.get('top')) || 30)))
   const [freq, setFreq] = useState<'M' | 'W' | 'Q'>('M')
-  const [universe, setUniverse] = useState('all')
+  const [universe, setUniverse] = useState(sp.get('universe') || 'all')
   const [neutral, setNeutral] = useState<string[]>([])
   const [expr, setExpr] = useState('')
   const [minAmount, setMinAmount] = useState(0)
@@ -326,6 +330,7 @@ export default function Backtest() {
               <Field label="过滤公式（可选，结果为真的股票入池）">
                 <FormulaInput value={expr} onChange={setExpr} placeholder="例如：(roe_ann > 8) and (dividend_yield > 2)" />
               </Field>
+                <FormulaExamples items={FILTER_EXAMPLES} onPick={e => setExpr(e.expr)} note="只想持有前 5 / 前 10 只，直接把「持仓数量 Top N」改成 5 或 10 即可；过滤公式用来先圈定候选范围。" />
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[12px] font-medium text-muted">因子中性化</span>
                 <NeutralToggle value={neutral} onChange={setNeutral} />

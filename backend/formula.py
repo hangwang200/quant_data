@@ -10,11 +10,14 @@
          zscore(x)  截面去极值(3×MAD)标准化
          demean(x)  截面去均值
          ind_rank(x) / ind_zscore(x)  行业内排名 / 行业内标准化
+         top(x, n) / bottom(x, n)     x 最大 / 最小的 n 只为 1，其余为 0（n 为整数；并列时取代码靠前的）
 示例
   rank(ep) + rank(roe_ann)                      价值+质量等权排名
   where(pe_ttm > 0, 1 / pe_ttm, 0) * 100        自定义 EP
   (roe_ann > 15) and (dividend_yield > 3)       逻辑条件 → 1 / 0，可作为选股过滤
   zscore(bp) - 0.5 * zscore(vol_60)
+  top(dividend_yield, 10)                       股息率最高的 10 只，作过滤条件用
+  where(top(roe_ann, 300), ep, 1 / 0)           先取 ROE 前 300 只，再在其中按 EP 排名
 逻辑结果为 1.0（真）/ 0.0（假）；任一输入缺失时数值结果为缺失。
 """
 from __future__ import annotations
@@ -40,10 +43,10 @@ EXTRA_FIELDS = {
 }
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 _FUNCS = {"abs", "log", "sqrt", "sign", "exp", "min", "max", "clip", "fillna", "where", "isnull",
-          "rank", "zscore", "demean", "ind_rank", "ind_zscore"}
-_XS_FUNCS = {"rank", "zscore", "demean", "ind_rank", "ind_zscore"}  # 截面函数，需要按日期分组
+          "rank", "zscore", "demean", "ind_rank", "ind_zscore", "top", "bottom"}
+_XS_FUNCS = {"rank", "zscore", "demean", "ind_rank", "ind_zscore", "top", "bottom"}  # 截面函数，需要按日期分组
 _ARITY = {"abs": 1, "log": 1, "sqrt": 1, "sign": 1, "exp": 1, "min": 2, "max": 2, "clip": 3, "fillna": 2,
-          "where": 3, "isnull": 1, "rank": 1, "zscore": 1, "demean": 1, "ind_rank": 1, "ind_zscore": 1}
+          "where": 3, "isnull": 1, "rank": 1, "zscore": 1, "demean": 1, "ind_rank": 1, "ind_zscore": 1, "top": 2, "bottom": 2}
 # 时间序列函数（融合市场指标用）：窗口 n 为交易日数
 _TS_FUNCS = {"abs", "log", "sqrt", "sign", "exp", "min", "max", "clip", "fillna", "where", "isnull",
              "ma", "ema", "ts_rank", "ts_zscore", "ts_max", "ts_min", "ts_std", "diff", "lag", "pct_change"}
@@ -167,6 +170,10 @@ def _check(node, names: set, known: set, funcs: set = _FUNCS):
             raise FormulaError(f"不支持的函数: {fn}（可用：{', '.join(sorted(funcs))}）")
         if node.keywords or len(node.args) != _ARITY[node.func.id]:
             raise FormulaError(f"{node.func.id}() 需要 {_ARITY[node.func.id]} 个参数")
+        if node.func.id in ("top", "bottom"):
+            n = getattr(node.args[1], "value", None)
+            if type(n) is not int or n < 1:
+                raise FormulaError(f"{node.func.id}(x, n) 的 n 须为正整数，如 {node.func.id}(ep, 10)")
         for a in node.args:
             _check(a, names, known, funcs)
         return
@@ -410,6 +417,9 @@ class _Evaluator:
                 return s.pct_change(n, fill_method=None) * 100
         if fn == "rank":
             return self.xs(s, lambda v: v.rank(pct=True))
+        if fn in ("top", "bottom"):
+            n = int(args[1])
+            return self.xs(s, lambda v: (v.rank(method="first", ascending=fn == "bottom") <= n).astype(float).where(v.notna()))
         if fn == "zscore":
             return self.xs(s, _mad_z)
         if fn == "demean":

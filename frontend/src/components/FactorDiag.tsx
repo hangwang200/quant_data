@@ -4,6 +4,7 @@ import { Chart, axisStyle } from './Chart'
 import { FactorSelect } from './FactorSelect'
 import { api, type Row } from '../lib/api'
 import { useMeta } from '../lib/meta'
+import { isCn } from '../lib/market'
 import { useColors } from '../lib/theme'
 import { fmt, isNum, ratio } from '../lib/format'
 
@@ -48,8 +49,10 @@ function Report({ d }: { d: Diag }) {
   const num = { valueFormatter: (x: any) => (isNum(x) ? x.toFixed(3) : '—') }
   const rows: [string, (s: Record<string, any>) => string][] = [
     ['Rank IC 均值', s => fmt(s.ic_mean, 4)], ['年化 ICIR', s => fmt(s.ir_annual, 2)], ['t 值', s => fmt(s.t_stat, 2)],
-    ['IC>0 占比', s => ratio(s.ic_positive, 1)], ['多空年化', s => ratio(s.ls_annual, 2)], ['多空夏普', s => fmt(s.ls_sharpe, 2)],
-    ['多空最大回撤', s => ratio(s.ls_max_drawdown, 1)], [`G${G} 超额(vs 池内等权)`, s => ratio(s.top_excess, 2)],
+    ['IC>0 占比', s => ratio(s.ic_positive, 1)], ...(isCn
+      ? [[`G${G} 年化`, s => ratio(s.top_annual, 2)], [`G${G} 夏普`, s => fmt(s.top_sharpe, 2)], [`G${G} 最大回撤`, s => ratio(s.top_max_drawdown, 1)]] as [string, (s: Record<string, any>) => string][]
+      : [['多空年化', s => ratio(s.ls_annual, 2)], ['多空夏普', s => fmt(s.ls_sharpe, 2)], ['多空最大回撤', s => ratio(s.ls_max_drawdown, 1)]] as [string, (s: Record<string, any>) => string][]),
+    [`G${G} 超额(vs 池内等权)`, s => ratio(s.top_excess, 2)],
     ['单调性', s => fmt(s.monotonicity, 2)], [`G${G} 换手`, s => ratio(s.top_turnover, 0)],
   ]
   return (
@@ -68,11 +71,11 @@ function Report({ d }: { d: Diag }) {
       </Card>
 
       <div className="grid gap-4 xl:grid-cols-2">
-        <Card title="多空净值对比">
+        <Card title={isCn ? `G${G} 净值对比` : '多空净值对比'}>
           <Chart height={280} option={{
             legend: { data: d.variants.map(x => x.label) }, tooltip: num, grid: { left: 8, right: 16, top: 52, bottom: 8, containLabel: true },
             xAxis: cat(v.quantiles.dates), yAxis: { type: 'value', scale: true, ...axisStyle(c) },
-            series: d.variants.map((x, i) => line(x.label, x.quantiles.long_short, c.series[i % c.series.length])),
+            series: d.variants.map((x, i) => line(x.label, isCn ? x.quantiles.nav[`G${G}`] : x.quantiles.long_short, c.series[i % c.series.length])),
           }} />
         </Card>
         <Card title="累计 IC 对比">
@@ -90,10 +93,10 @@ function Report({ d }: { d: Diag }) {
 
       <Card title={`分层收益 · ${G} 组`} extra={<span className="text-[12px] text-faint">G1 最差 → G{G} 最好 · 等权 · 不计成本</span>}>
         <Chart height={320} option={{
-          legend: { data: [...names, '多空', '池内等权'] }, tooltip: num, xAxis: cat(v.quantiles.dates),
+          legend: { data: [...names, ...(isCn ? [] : ['多空']), '池内等权'] }, tooltip: num, xAxis: cat(v.quantiles.dates),
           yAxis: { type: 'value', scale: true, ...axisStyle(c) }, dataZoom: [{ type: 'inside' }],
           series: [...names.map((g, i) => line(g, v.quantiles.nav[g], shade(i))),
-            line('多空', v.quantiles.long_short, c.series[1], 2, true), line('池内等权', v.quantiles.universe, c.faint, 1.2)],
+            ...(isCn ? [] : [line('多空', v.quantiles.long_short, c.series[1], 2, true)]), line('池内等权', v.quantiles.universe, c.faint, 1.2)],
         }} />
         <Chart height={200} option={{
           xAxis: cat(names), yAxis: { type: 'value', ...axisStyle(c), name: '年化收益（%）', nameTextStyle: { color: c.faint, fontSize: 11, align: 'left' } },

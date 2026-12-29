@@ -333,8 +333,20 @@ def market_sentiment(main: str, closes: dict[str, str], vix: str, members: bool 
         else:  # 尚无数据或成分股记录
             con.execute("CREATE OR REPLACE TABLE market_sentiment (date DATE, score DOUBLE, amt_top5 DOUBLE, "
                         "above_ma20 DOUBLE, breadth DOUBLE, amount_yi DOUBLE)")
-        # 因子截面 + 市场字段（同一日所有股票相同），供公式择时：如 mkt_amt_top5 < 40
-        mf = ", ".join(f"m.{col} AS {name}" for name, col in MARKET_FIELDS.items())
+        create_factor_view(con)
+
+
+def create_factor_view(con) -> None:
+    """因子截面 + 市场字段（同一日所有股票相同，供公式择时：如 mkt_amt_top5 < 40）；
+    A 股另接人均经营指标（年报可用日起生效，见 backend/etl/staff.py）。"""
+    mf = ", ".join(f"m.{col} AS {name}" for name, col in MARKET_FIELDS.items())
+    if current() == "cn":
+        from backend.etl.staff import STAFF_FIELDS, per_capita_sql
+        sf = ", ".join(f"s.{c}" for c in STAFF_FIELDS)
+        con.execute(f"CREATE OR REPLACE VIEW factor_view AS SELECT f.*, {mf}, {sf} "
+                    "FROM factor_daily f LEFT JOIN market_sentiment m USING (date) "
+                    f"ASOF LEFT JOIN ({per_capita_sql()}) s ON s.code = f.code AND f.date >= s.avail_date")
+    else:
         con.execute(f"CREATE OR REPLACE VIEW factor_view AS SELECT f.*, {mf} "
                     "FROM factor_daily f LEFT JOIN market_sentiment m USING (date)")
 

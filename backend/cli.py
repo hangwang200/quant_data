@@ -66,6 +66,7 @@ def main(argv=None):
     fa = sub.add_parser("factors")
     fa.add_argument("--all", action="store_true", help="同时重建美股、港股的因子表（更新代码后新增了因子时用）")
     sub.add_parser("vix")
+    sub.add_parser("staff")
     sub.add_parser("focus")
     hk = sub.add_parser("hk")
     hk.add_argument("--skip-financials", action="store_true")
@@ -134,6 +135,9 @@ def main(argv=None):
         sync_hk(ah_only=a.cmd == "ah", skip_financials=getattr(a, "skip_financials", False))
     elif a.cmd == "vix":
         refresh_vix()
+    elif a.cmd == "staff":
+        from backend.etl import staff
+        staff.sync_all()
 
 
 if __name__ == "__main__":

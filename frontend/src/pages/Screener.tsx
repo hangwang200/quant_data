@@ -1,4 +1,4 @@
-import { byMarket } from '../lib/market'
+import { byMarket, market } from '../lib/market'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Badge, Button, Card, ErrorBox, Field, Loading, PageHeader } from '../components/ui'
@@ -21,6 +21,11 @@ const PRESETS: { name: string; desc: string; rules: Rule[] }[] = [
   { name: '成长动量', desc: '营收同比>20% · 60日动量>0', rules: [{ field: 'revenue_yoy', min: 20, max: null }, { field: 'mom_60', min: 0, max: null }] },
   { name: '高股息', desc: '股息率>4% · 分红率 30–80%', rules: [{ field: 'dividend_yield', min: 4, max: null }, { field: 'payout_ratio', min: 30, max: 80 }] },
   { name: '现金牛', desc: 'ROE>12% · 现金流/EPS>1', rules: [{ field: 'roe_ann', min: 12, max: null }, { field: 'ocf_to_eps', min: 1, max: null }] },
+  // 人均指标只有 A 股
+  ...(market === 'cn' ? [
+    { name: '经营效率高', desc: '人均净利润>50万 · ROE>10%', rules: [{ field: 'net_profit_pc', min: 50, max: null }, { field: 'roe_ann', min: 10, max: null }] },
+    { name: '人均创收高', desc: '人均营收>300万 · 人均营业利润>30万', rules: [{ field: 'revenue_pc', min: 300, max: null }, { field: 'op_profit_pc', min: 30, max: null }] },
+  ] : []),
 ]
 
 const numOrNull = (s: string) => (s.trim() === '' || Number.isNaN(+s) ? null : +s)
@@ -63,7 +68,7 @@ export default function Screener() {
     { key: 'pct_chg', label: '涨跌幅', align: 'right', render: r => <span className={trendClass(r.pct_chg)}>{pct(r.pct_chg, 2, true)}</span> },
     ...used.map(k => ({
       key: k, label: factorLabel(meta, k), align: 'right' as const,
-      render: (r: Row) => (meta?.factors[k]?.unit === '%' ? pct(r[k], 1) : fmt(r[k], k === 'pe_ttm' ? 1 : 2)),
+      render: (r: Row) => (meta?.factors[k]?.unit === '%' ? pct(r[k], 1) : fmt(r[k], k === 'emp_num' ? 0 : k === 'pe_ttm' ? 1 : 2)),
     })),
   ]
 
@@ -95,7 +100,7 @@ export default function Screener() {
                 </div>
               ))}
               {!rules.length && <div className="text-[13px] text-faint">无条件：返回全部股票</div>}
-              <p className="text-[11px] text-faint">单位：PE/PB 为倍数，其余为 %，成交额/市值为亿元</p>
+              <p className="text-[11px] text-faint">单位：PE/PB 为倍数，其余为 %，成交额/市值为亿元{market === 'cn' && '，人均指标为万元/人（按最新已公告年报）'}</p>
             </div>
             <Field label="过滤公式（可选，与上面的条件同时满足）" className="mt-4">
               <FormulaInput value={expr} onChange={setExpr} placeholder="例如：top(dividend_yield, 10)，或 (roe_ann > 15) and (dividend_yield > 3)" />

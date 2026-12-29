@@ -150,6 +150,15 @@ CREATE TABLE IF NOT EXISTS balance_sheet (
     PRIMARY KEY (code, report_date)
 );
 
+-- 员工人数（东方财富 F10 公司概况 EMP_NUM，只有最新一期）。每次同步按"当时最新年报年度"存一行，历史逐年积累
+CREATE TABLE IF NOT EXISTS staff_count (
+    code        VARCHAR,
+    report_year INTEGER,     -- 视为该年年报披露的员工数（数据源不给年份，按拉取时已公告的最新年报推断）
+    emp_num     BIGINT,
+    fetched_at  TIMESTAMP,
+    PRIMARY KEY (code, report_year)
+);
+
 -- 资产负债表 / 现金流量表补充字段（东方财富 RPT_F10_FINANCE_GBALANCE / GCASHFLOW，现金流为年内累计值）
 CREATE TABLE IF NOT EXISTS fin_extra (
     code           VARCHAR,

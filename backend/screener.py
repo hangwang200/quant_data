@@ -13,6 +13,14 @@ SNAPSHOT_COLS = ["code", "name", "industry", "close", "pct_chg", "amount", "list
                  "close_hfq", "fin_report_date"] + list(FACTORS) + list(MARKET_FIELDS)
 
 
+def snapshot_cols() -> list[str]:
+    """A 股的 factor_view 另有人均经营指标列。"""
+    if market.current() != "cn":
+        return SNAPSHOT_COLS
+    from backend.etl.staff import STAFF_FIELDS
+    return SNAPSHOT_COLS + list(STAFF_FIELDS)
+
+
 def apply_rules(df: pd.DataFrame, rules: list[dict], industries: list[str] | None = None) -> pd.DataFrame:
     from backend.formula import all_factors, materialize
 
@@ -50,7 +58,7 @@ def snapshot(date=None, with_custom: bool = True) -> pd.DataFrame:
     from backend.formula import custom_factors, materialize
 
     date = date or latest_date()
-    df = query_df(f"SELECT {', '.join(SNAPSHOT_COLS)} FROM factor_view WHERE date = ?", [date])
+    df = query_df(f"SELECT {', '.join(snapshot_cols())} FROM factor_view WHERE date = ?", [date])
     df = current_members(df)
     if with_custom:
         for name in custom_factors():

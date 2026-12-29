@@ -381,6 +381,15 @@ def stock_dividends(code: str):
     return records(df.sort_values("report_date", ascending=False))
 
 
+@app.get("/api/stocks/{code}/per_capita")
+def stock_per_capita(code: str):
+    """人均营收 / 营业利润 / 净利润（仅 A 股；员工数来自东方财富 F10，按需补拉）。"""
+    if current() != "cn":
+        return {"rows": [], "industry": None}
+    from backend.etl import staff
+    return staff.per_capita(code)
+
+
 @app.get("/api/stocks/{code}/balance")
 def stock_balance(code: str, refresh: bool = False):
     """资产负债结构（东方财富 F10 按需拉取，缓存 3 天）。"""
@@ -426,7 +435,7 @@ def compare(codes: str, years: int = 3):
                        "values": [round(float(x), 4) for x in nav]})
         stats.append({"code": code, "ann_return": float(nav.iloc[-1] ** (252 / n) - 1) * 100 if n > 0 else None,
                       "ann_vol": float(g.ret.std() * np.sqrt(252) * 100), "max_dd": float(dd * 100)})
-    snap = query_df(f"""SELECT {', '.join(screener.SNAPSHOT_COLS)} FROM factor_view
+    snap = query_df(f"""SELECT {', '.join(screener.snapshot_cols())} FROM factor_view
                         WHERE code IN (SELECT unnest(?::VARCHAR[])) AND date = ?""", [cl, _latest()])
     snap = snap.merge(pd.DataFrame(stats), on="code", how="left") if stats else snap
     return {"series": series, "table": records(snap)}

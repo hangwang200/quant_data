@@ -78,6 +78,47 @@ function Metric({ label, value, hint }: { label: string; value: string; hint?: s
   )
 }
 
+interface PerCapita {
+  rows: Row[]
+  industry: (Row & { name: string; year: number; n: number }) | null
+  source?: string
+}
+
+/** 经营水平：人均营收 / 营业利润 / 净利润（万元/人），与同行业中位数对照 */
+function PerCapitaCard({ code }: { code: string }) {
+  const { data, error } = useFetch<PerCapita>(`/api/stocks/${code}/per_capita`)
+  if (error) return <ErrorBox error={error} />
+  if (!data) return <Loading />
+  if (!data.rows.length) return <div className="py-6 text-center text-faint">暂无员工人数数据</div>
+  const me = data.rows[data.rows.length - 1], ind = data.industry
+  const wan = (v: unknown) => (v == null ? '—' : fmt((v as number) / 1e4, 1))
+  const items = [['人均营收', 'revenue_pc'], ['人均营业利润', 'op_profit_pc'], ['人均净利润', 'net_profit_pc']] as const
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+        <Metric label="员工人数" value={fmt(me.emp_num as number, 0)} hint={`${me.report_year} 年报`} />
+        {items.map(([label, k]) => (
+          <Metric key={k} label={`${label}（万元）`} value={wan(me[k])}
+            hint={ind ? `行业中位数 ${wan(ind[`${k}_median`])} · 行业内分位 ${fmt(ind[`${k}_pctile`] as number, 0)}%` : undefined} />
+        ))}
+      </div>
+      {data.rows.length > 1 && (
+        <table className="mt-3 w-full text-[12px]">
+          <thead><tr className="text-muted"><th className="text-left">年度</th><th className="text-right">员工</th>
+            {items.map(([l]) => <th key={l} className="text-right">{l}（万元）</th>)}</tr></thead>
+          <tbody>{[...data.rows].reverse().map(r => (
+            <tr key={String(r.report_year)} className="num"><td>{String(r.report_year)}</td><td className="text-right">{fmt(r.emp_num as number, 0)}</td>
+              {items.map(([, k]) => <td key={k} className="text-right">{wan(r[k])}</td>)}</tr>))}</tbody>
+        </table>
+      )}
+      <div className="mt-2 text-[11px] text-faint">
+        员工数来自{data.source ?? '东方财富'}，只有最新一期，按最新年报年度记录；人均 = 年报营收 / 营业利润 / 净利润 ÷ 员工数。
+        {ind && ` 行业为证监会行业「${ind.name}」，${ind.n} 家。`}净利润口径同财报页。
+      </div>
+    </>
+  )
+}
+
 function Dividends({ code, win, last }: { code: string; win: Win; last: string }) {
   const c = useColors()
   const all = useFetch<Row[]>(`/api/stocks/${code}/dividends`).data
@@ -219,6 +260,7 @@ export default function Stock() {
 
       <ValuationCard valuation={data.valuation} />
       <FinCharts code={code} />
+      {!isUs && !isHk && <Card className="mt-4" title="经营水平（人均）"><PerCapitaCard code={code} /></Card>}
       {!isHk && <Card className="mt-4" title="资产负债结构"><BalanceSheet code={code} /></Card>}
       <Card className="mt-4" title="分红记录"><Dividends code={code} win={win} last={last} /></Card>
       <Card className="mt-4" title="公司笔记"><NotesPanel key={code} code={code} /></Card>

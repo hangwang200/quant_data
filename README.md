@@ -34,6 +34,7 @@ cd frontend && npm install && npm run dev      # 打开 http://localhost:5173
 | `python -m backend.cli hk` / `ah` | 港股全部数据（约 10 分钟）/ 只更新 A+H 公司的 H 股行情；都会重算 AH 溢价率 |
 | `python -m backend.cli prices` | 仅增量更新行情（全 A 股，已退市且已有数据的跳过） |
 | `python -m backend.cli finextra` | 补拉资产负债表/现金流量表字段（存货、应收、其他应付、经营现金流等，约 35 分钟），供财报页「指标分层」使用 |
+| `python -m backend.cli staff` | 全 A 股员工人数（东方财富 F10，约 20 秒），供个股看板「经营水平（人均）」和选股器（A 股字段 `revenue_pc` / `op_profit_pc` / `net_profit_pc`，万元/人，及 `emp_num`；年报可用日起生效，也可用于公式和回测）；数据源只有最新一期，按最新年报年度存，建议每年年报季后跑一次 |
 | `python -m backend.cli st` / `shares` / `members` / `dividends` | 历史 ST / 退市股流通股本 / 历史成分股 / 分红送配 |
 | `python -m backend.cli financials --date 2024-12-31` | 下载指定报告期财报（可多次 `--date`） |
 | `python -m backend.cli factors [--all]` | 仅重建因子表和情绪指数；`--all` 同时重建美股、港股（拉取新代码后若新增了因子，需运行一次） |

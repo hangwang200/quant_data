@@ -21,6 +21,7 @@ import datetime as dt
 
 import numpy as np
 import pandas as pd
+import polars as pl
 
 from backend import market
 from backend.backtest import universe as U
@@ -44,18 +45,31 @@ SECTORS = {
 }
 # 美股（GICS 子行业，东方财富中文名）
 US_SECTORS = {
-    "资源能源": "石油天然气设备与服务|石油与天然气的勘探与生产",
-    "原材料": "商品化工",
-    "装备制造": "航天航空与国防|汽车制造商|工业集团企业|电气部件与设备|建筑机械与重型运输设备",
-    "科技传媒": "应用软件|半导体产品|互联网服务与基础设施|半导体材料与设备|电脑硬件、储存设备及电脑周边|互动媒体与服务|有线和卫星电视|通信设备|系统软件|广播|无线电信业务|电影与娱乐|技术产品经销商|信息科技咨询与其它服务|出版|互动家庭娱乐",
-    "消费": "酒店、度假村与豪华游轮|多品类零售|软饮料与不含酒精饮料|消闲设施|消闲用品|日常消费品零售|包装食品与肉类|其他专卖店|服装、服饰与奢侈品|汽车零售|服装零售|餐馆|赌场与赌博",
-    "医药卫生": "生物科技|医疗保健设备|医疗保健用品|制药|保健护理产品经销商|生命科学工具和服务",
-    "公用交运环保": "电力公用事业|客运航空公司|航空货运与物流|地面货运|铁路",
-    "地产建筑": "建筑与工程|其他专门REIT",
-    "金融": "",
-    "商务科研服务": "数据处理与外包服务|综合支持服务|贸易公司与经销商|调查和咨询服务",
+    "资源能源": "石油天然气设备与服务|石油与天然气的勘探与生产|石油与天然气钻井|石油与天然气的储存和运输|石油与天然气的炼制和营销|综合性石油与天然气企业|黄金|多种金属与采矿|煤与消费用燃料",
+    "原材料": "商品化工|特种化学制品|多种化学制品|化肥与农用药剂|工业气体|钢铁|建筑材料|纸质和塑料包装产品及材料|金属、玻璃及塑料器皿|纸制品",
+    "装备制造": "航天航空与国防|汽车制造商|工业集团企业|电气部件与设备|建筑机械与重型运输设备|工业机械、物料与部件|建筑产品|汽车零件与设备|轮胎与橡胶|摩托车制造商|复合型工业",
+    "科技传媒": "应用软件|半导体产品|互联网服务与基础设施|半导体材料与设备|电脑硬件、储存设备及电脑周边|互动媒体与服务|有线和卫星电视|通信设备|系统软件|广播|无线电信业务|电影与娱乐|技术产品经销商|信息科技咨询与其它服务|出版|互动家庭娱乐|电子设备和仪器|电子制造服务|电子元件|综合电信业务|消费电子产品|广告",
+    "消费": "酒店、度假村与豪华游轮|多品类零售|软饮料与不含酒精饮料|消闲设施|消闲用品|日常消费品零售|包装食品与肉类|其他专卖店|服装、服饰与奢侈品|汽车零售|服装零售|餐馆|赌场与赌博|居家用品|酿酒商与葡萄酒商|鞋类|个人护理用品|烟草|家庭装潢零售|家庭装饰零售|电脑与电子产品零售|食品零售|农产品与服务|食品分销商|药品零售|家用电器|家用器具与特殊消费品|家庭装饰品|啤酒酿造商|经销商|特殊消费者服务",
+    "医药卫生": "生物科技|医疗保健设备|医疗保健用品|制药|保健护理产品经销商|生命科学工具和服务|管理型保健护理|医疗保健技术|保健护理服务",
+    "公用交运环保": "电力公用事业|客运航空公司|航空货运与物流|地面货运|铁路|复合型公用事业|独立电力生产商与能源贸易商|燃气公用事业|水公用事业|公路与铁路|环境与设施服务",
+    "地产建筑": "建筑与工程|其他专门REIT|多户住宅REIT|零售REIT|写字楼REIT|多样化房地产投资信托|酒店及度假村REIT|工业REIT|住宅建筑|房地产服务|多元化房地产业务",
+    "金融": "资产管理与托管银行|区域性银行|人寿与健康保险|财产与意外伤害保险|特殊金融服务|投资银行业与经纪业|保险经纪商|综合性银行|多元化保险|消费信贷|综合金融服务|再保险|综合性资本市场|多领域控股",
+    "商务科研服务": "数据处理与外包服务|综合支持服务|贸易公司与经销商|调查和咨询服务|人力资源与就业服务|办公服务与用品",
 }
-SECTORS = {k: v.split("|") + [x for x in US_SECTORS[k].split("|") if x] for k, v in SECTORS.items()}
+# 港股（恒生行业分类，东方财富名称）；"消费"类里的汽车、旅游等按恒生口径归入消费
+HK_SECTORS = {
+    "资源能源": "煤炭|石油及天然气|黄金及贵金属|一般金属及矿石",
+    "原材料": "原材料",
+    "装备制造": "工业工程",
+    "科技传媒": "资讯科技器材|软件服务|半导体|电讯|媒体及娱乐",
+    "消费": "农业产品|食物饮品|纺织及服饰|旅游及消闲设施|消费者主要零售商|专业零售|家庭电器及用品|汽车",
+    "医药卫生": "药品及生物科技|其他医疗保健",
+    "公用交运环保": "公用事业|工用运输",
+    "地产建筑": "地产|建筑",
+    "金融": "银行|保险|其他金融",
+    "商务科研服务": "支援服务|工用支援|综合企业",
+}
+SECTORS = {k: [x for t in (v, US_SECTORS[k], HK_SECTORS[k]) for x in t.split("|") if x] for k, v in SECTORS.items()}
 _SECTOR_OF = {ind: k for k, v in SECTORS.items() for ind in v}
 
 # 跨大类的行业子集：只用于指标分层的行业筛选，不参与 SECTORS（归因、诊断按 SECTORS 互斥分类做回归）
@@ -201,15 +215,20 @@ _COMPUTE = {"profit_revenue_gap": _profit_revenue_gap, "inventory_other_pay": _i
             "cash_out_profit_gap": _cash_out_profit_gap, "sale_expense_ratio": _sale_expense_ratio}
 
 
-def _asof(values: pd.DataFrame, dates: list[dt.date]) -> dict:
-    """{信号日: Series(code -> 指标值)}：每只股票取 effective_date <= 信号日 且报告期不早于 400 天前的最新一期。"""
-    v = values.sort_values("effective_date")
-    out = {}
-    for d in dates:
-        ts = pd.Timestamp(d)
-        cur = v[(v.effective_date <= ts) & (v.report_date >= ts - pd.Timedelta(days=400))]
-        cur = cur.sort_values(["code", "effective_date", "report_date"]).groupby("code").tail(1)
-        out[d] = cur.set_index("code").value
+def _asof(values: pd.DataFrame, dates: list[dt.date], cidx: dict[str, int]) -> np.ndarray:
+    """返回 [信号日, 股票下标] 的指标值矩阵，没有的为 NaN。
+    每只股票取 effective_date <= 信号日 且报告期不早于 400 天前的最新一期。"""
+    out = np.full((len(dates), len(cidx)), np.nan)
+    v = pl.DataFrame({"j": values.code.map(cidx).to_numpy(dtype=float, na_value=np.nan),
+                      "e": values.effective_date.to_numpy("datetime64[ms]"), "r": values.report_date.to_numpy("datetime64[ms]"),
+                      "x": values.value.to_numpy(dtype=float)})
+    v = v.lazy().filter(pl.col("j").is_not_nan()).with_columns(pl.col("j").cast(pl.Int32)).sort("j", "e", "r")
+    day = [dt.datetime.combine(d, dt.time()) for d in dates]
+    parts = pl.collect_all([
+        v.filter((pl.col("e") <= d) & (pl.col("r") >= d - dt.timedelta(days=400)))
+         .group_by("j", maintain_order=True).agg(pl.col("x").last()) for d in day])
+    for k, p in enumerate(parts):
+        out[k, p["j"].to_numpy()] = p["x"].to_numpy()
     return out
 
 
@@ -224,7 +243,7 @@ def _in_sector(df: pd.DataFrame, sector: str | None) -> pd.DataFrame:
 
 
 def _min_stocks(sector: str | None) -> int:
-    if market.current() == "us":
+    if market.current() != "cn":
         return GROUPS * (2 if sector else 5)
     return GROUPS * (5 if sector else 20)
 
@@ -235,7 +254,7 @@ def _eligible(industry: pd.Series, ok: np.ndarray, neutral: bool) -> np.ndarray:
         return ok
     ind = industry.fillna("未分类").values
     size = pd.Series(ind[ok]).value_counts()
-    least = 3 if market.current() == "us" else MIN_INDUSTRY
+    least = 3 if market.current() != "cn" else MIN_INDUSTRY
     return ok & (pd.Series(ind).map(size).fillna(0).values >= least)
 
 
@@ -286,30 +305,34 @@ def decile_returns(start: dt.date = dt.date(2015, 1, 1), end: dt.date | None = N
     month_end_idx = [didx[d] for d in U.signal_dates(cal, "M")]
     snaps = U.load_snapshots(sig, U.snapshot_columns([]))
 
+    # 每个信号日的可选股票只与日期、行业有关，六个指标共用
+    pools = {}
+    for k, d in enumerate(sig):
+        buy, sell = didx[d] + 1, month_end_idx[k + 1]
+        if d not in snaps or buy >= len(cal) or sell < buy:
+            continue
+        df = _in_sector(U.filter_cross_section(snaps[d], d, "all", True, 365), sector)
+        df = df[df.code.isin(cidx)]
+        j = df.code.map(cidx).to_numpy(dtype=int)
+        o, c = open_[buy, j], close_[sell, j]
+        pools[k] = (j, df.industry, o, c, np.isfinite(o) & np.isfinite(c) & (o > 0) & ~limup[buy, j])
+
+    least = _min_stocks(sector)
     for key in runnable:
-        vals = _asof(_COMPUTE[key](), sig)
+        vals = _asof(_COMPUTE[key](), sig, cidx)
         rets = [[] for _ in range(GROUPS)]
         counts = []
-        for k, d in enumerate(sig):
-            if d not in snaps or d not in vals:
+        for k, (j, industry, o, c, ok) in pools.items():
+            x = vals[k, j]
+            has = np.isfinite(x)
+            if has.sum() < least:
                 continue
-            buy, sell = didx[d] + 1, month_end_idx[k + 1]
-            if buy >= len(cal) or sell < buy:
-                continue
-            df = _in_sector(U.filter_cross_section(snaps[d], d, "all", True, 365), sector)
-            x = df.code.map(vals[d] if len(vals[d]) else {}).astype(float)
-            df = df.assign(x=x.values).dropna(subset=["x"])
-            df = df[df.code.isin(cidx)]
-            if len(df) < _min_stocks(sector):
-                continue
-            j = df.code.map(cidx).values
-            o, c = open_[buy, j], close_[sell, j]
-            ok = np.isfinite(o) & np.isfinite(c) & (o > 0) & ~limup[buy, j]
-            ok = _eligible(df.industry, ok, neutral)
-            if ok.sum() < _min_stocks(sector):
+            x, industry, o, c = x[has], industry[has], o[has], c[has]
+            ok = _eligible(industry, ok[has], neutral)
+            if ok.sum() < least:
                 continue
             r = c[ok] / o[ok] - 1
-            q = _group_of(df.x.values[ok], df.industry.values[ok], neutral)
+            q = _group_of(x[ok], industry.values[ok], neutral)
             means = [r[q == g].mean() if (q == g).any() else np.nan for g in range(GROUPS)]
             if not np.isfinite(means).all():
                 continue
@@ -354,7 +377,7 @@ def decile_at(d: dt.date, sector: str | None = None, neutral: bool = False) -> l
     have = _available_fields()
     P = U.price_panel()
     cal, cidx = P["cal"], P["cidx"]
-    if market.current() == "us":  # 与 effective_date 的上限一致
+    if market.current() != "cn":  # 与 effective_date 的上限一致
         def deadline(p):
             return p + dt.timedelta(days=75)
     else:

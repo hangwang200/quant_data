@@ -1,6 +1,8 @@
 # Data / databases
 data/*.duckdb
 data/*.duckdb.wal
+data/user.db*
+data/cache.db*
 *.duckdb
 *.log
 logs/

@@ -1,4 +1,4 @@
-import { isUs } from '../lib/market'
+import { byMarket } from '../lib/market'
 import { useMemo, useState } from 'react'
 import type { EChartsOption } from 'echarts'
 import { Button, Card, ErrorBox, Loading, Segmented } from './ui'
@@ -109,8 +109,8 @@ export function DecilePanel() {
       </div>
       <p className="mb-4 text-[13px] text-muted">
         {date
-          ? `按该报告期的指标从大到小分 10 组；在该期法定披露截止日后第一个交易日开盘等权买入，持有到下一报告期披露截止日（或最新交易日）收盘，柱高为各组区间收益（%，不计成本，${isUs ? '纳斯达克100 成分股' : '全 A 股，剔除 ST'}）。`
-          : `月末按指标从大到小排序分 10 组（只用已公告财报），下月首个交易日开盘等权买入、月末收盘卖出，柱高为各组年化收益（%，不计成本，${isUs ? '纳斯达克100 成分股' : '全 A 股，剔除 ST'}）。`}
+          ? `按该报告期的指标从大到小分 10 组；在该期法定披露截止日后第一个交易日开盘等权买入，持有到下一报告期披露截止日（或最新交易日）收盘，柱高为各组区间收益（%，不计成本，${byMarket({ cn: '全 A 股，剔除 ST', hk: '全部港股', us: '标普500、纳斯达克100 成分股' })}）。`
+          : `月末按指标从大到小排序分 10 组（只用已公告财报），下月首个交易日开盘等权买入、月末收盘卖出，柱高为各组年化收益（%，不计成本，${byMarket({ cn: '全 A 股，剔除 ST', hk: '全部港股', us: '标普500、纳斯达克100 成分股' })}）。`}
         库内缺少所需字段的指标以空白占位。
         {sector && ` 当前样本仅限「${sector}」行业大类。`}
         {neutral && ' 行业内分组：在每个证监会细分行业内按指标排名分组（少于 10 只的行业不参与），以剔除行业间基本面差异。'}

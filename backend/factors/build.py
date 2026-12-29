@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from backend.db.conn import connect, log_etl
+from backend.market import VIX_CODE, current
 
 log = logging.getLogger("factors")
 
@@ -41,8 +42,28 @@ FACTORS = {
     "turnover_20":    {"label": "20日平均换手", "group": "流动性", "unit": "%", "better": "low"},
     "amount_20":      {"label": "20日均成交额", "group": "流动性", "unit": "亿", "better": "high"},
     "amihud_20":      {"label": "非流动性 Amihud", "group": "流动性", "unit": "x", "better": "high"},
+    "ah_premium":     {"label": "AH 溢价率", "group": "估值", "unit": "%", "better": "low"},
     "float_mv":       {"label": "流通市值", "group": "规模", "unit": "亿", "better": "low"},
 }
+
+# A 股价 ÷ (H 股价 × 汇率) − 1。对方市场 7 天内没有成交的不算（长假最多停市约 7 天）
+AH_SQL = {
+    "cn": "CASE WHEN q.date - p.date <= 7 THEN (q.close / (p.other_close * r.hkdcny) - 1) * 100 END",
+    "hk": "CASE WHEN q.date - p.date <= 7 THEN (p.other_close / (q.close * r.hkdcny) - 1) * 100 END",
+}
+
+
+def narrow_factors(sql: str) -> str:
+    """因子列存 32 位小数（约 7 位有效数字），表小约三分之一；价格、收益率、成交额仍为 64 位。
+    外层保持按日期、代码排序：查截面最快。超出 32 位范围的值记为空。"""
+    head = "CREATE OR REPLACE TABLE factor_daily AS\n"
+    assert head in sql
+    cols = ", ".join(f"TRY_CAST({c} AS FLOAT) AS {c}" for c in FACTORS)
+    ah = AH_SQL.get(current(), "NULL::DOUBLE")
+    return (sql.replace(head, f"{head}SELECT * REPLACE ({cols}) FROM (SELECT q.*, {ah} AS ah_premium FROM (\n", 1).rstrip()
+            + "\n) q ASOF LEFT JOIN ah_price p ON q.code = p.code AND q.date >= p.date "
+              "ASOF LEFT JOIN hkd_rate r ON q.date >= r.date) ORDER BY date, code")
+
 
 FACTOR_SQL = """
 CREATE OR REPLACE TABLE factor_daily AS
@@ -156,7 +177,6 @@ ASOF LEFT JOIN fin f ON t.code = f.code AND t.date >= f.effective_date
 ASOF LEFT JOIN div_cum c1 ON t.code = c1.code AND t.date >= c1.ex_date
 ASOF LEFT JOIN div_cum c0 ON t.code = c0.code AND t.date_1y >= c0.ex_date
 ASOF LEFT JOIN pay ON t.code = pay.code AND t.date >= pay.pay_date
-ORDER BY t.date, t.code
 """
 
 BREADTH_SQL = """
@@ -211,6 +231,10 @@ MARKET_INDICATORS = {
     "up_ratio":     {"label": "当日上涨家数占比", "unit": "%", "group": "涨跌"},
     "big_up":       {"label": "涨幅≥9.5%家数", "unit": "只", "group": "涨跌"},
     "big_down":     {"label": "跌幅≤-9.5%家数", "unit": "只", "group": "涨跌"},
+    "vix":          {"label": "QVIX 恐慌指数(50ETF期权)", "unit": "", "group": "恐慌与偏离"},
+    "vix_dev":      {"label": "QVIX 偏离50日均线", "unit": "%", "group": "恐慌与偏离"},
+    "rv":         {"label": "沪深300 实际波动率(半衰期10日)", "unit": "%", "group": "恐慌与偏离"},
+    "idx_dev":      {"label": "沪深300 偏离125日均线", "unit": "%", "group": "恐慌与偏离"},
     "hs300":        {"label": "沪深300", "unit": "点", "group": "指数"},
     "zz500":        {"label": "中证500", "unit": "点", "group": "指数"},
 }
@@ -223,10 +247,24 @@ def _rolling_pct_rank(s: pd.Series, window: int = 250) -> pd.Series:
     return s.rolling(window, min_periods=60).apply(lambda x: (x[:-1] < x[-1]).mean() * 100, raw=True)
 
 
-def compute_sentiment(breadth: pd.DataFrame, index: pd.DataFrame) -> pd.DataFrame:
-    """合成 0-100 的市场情绪指数（类 Fear & Greed）。5 个分项等权：
+def fear_score(vix: pd.Series, rv: pd.Series) -> pd.DataFrame:
+    """恐慌分项：波动率相对自己 50 日均线的偏离，取近 250 日分位后反向（越恐慌分越低）。
+    优先用恐慌指数；缺失超过 3 个交易日的日期改用指数实际波动率，fear_src 标明来源。"""
+    dev = lambda s: s / s.rolling(50, min_periods=40).mean() - 1  # noqa: E731
+    v = vix.ffill(limit=3)
+    vix_dev = dev(v)
+    # 当天没有值时分位会被算成 0，必须显式置空，否则断更会变成"毫不恐慌"
+    score = lambda d: (100 - _rolling_pct_rank(d)).where(d.notna())  # noqa: E731
+    a, b = score(vix_dev), score(dev(rv))
+    return pd.DataFrame({"fear": a.fillna(b), "vix": v, "vix_dev": vix_dev * 100, "rv": rv,
+                         "fear_src": np.where(a.notna(), "vix", np.where(b.notna(), "rv", None))}, index=vix.index)
+
+
+def compute_sentiment(breadth: pd.DataFrame, index: pd.DataFrame, vix: pd.DataFrame | None = None) -> pd.DataFrame:
+    """合成 0-100 的市场情绪指数（类 Fear & Greed）。6 个分项等权：
     1. 上涨家数占比(5日均)  2. 站上20日均线比例  3. 60日新高/新低比  4. 成交额相对强度(分位)
-    5. 沪深300 相对 125 日均线偏离(分位)
+    5. 指数（沪深300 / 标普500）相对 125 日均线偏离(分位)  6. 恐慌指数相对 50 日均线偏离(分位，反向)
+    vix: 恐慌指数 date / close，可为空
     """
     b = breadth.copy().set_index("date")
     comp = pd.DataFrame(index=b.index)
@@ -239,36 +277,77 @@ def compute_sentiment(breadth: pd.DataFrame, index: pd.DataFrame) -> pd.DataFram
     idx = index.set_index("date").close
     mom = idx / idx.rolling(125).mean() - 1
     comp["momentum"] = _rolling_pct_rank(mom).reindex(comp.index)
+    vs = pd.Series(dtype=float) if vix is None or vix.empty else vix.set_index("date").close
+    # 指数加权而不用固定 20 日窗口：大波动日移出窗口时，后者会凭空跳变
+    ret = np.log(idx.astype(float)).diff()
+    rv = np.sqrt((ret ** 2).ewm(halflife=10, min_periods=20).mean() * 252) * 100
+    fear = fear_score(vs.reindex(idx.index).astype(float), rv).reindex(comp.index)
+    comp["fear"] = fear.fear
     comp = comp.clip(0, 100)
     comp["score"] = comp.mean(axis=1, skipna=True)
     extra = ["n", "up", "down", "flat", "amount"] + [c for c in ("big_up", "big_down", "turnover_med", "amt_top5",
                                                                   "amt_top5_d") if c in b.columns]
     out = comp.join(b[extra])
     out["amount_yi"] = out["amount"] / 1e8
+    out = out.join(fear.drop(columns="fear"))
+    out["idx_dev"] = (mom * 100).reindex(out.index)
     out["up_ratio"] = out["up"] / out["n"].replace(0, np.nan) * 100
     return out.reset_index()
+
+
+def _index_close(con, code: str) -> pd.DataFrame:
+    return con.execute("SELECT date, close FROM index_daily WHERE code = ? ORDER BY date", [code]).df()
+
+
+def drop_partial_days(b: pd.DataFrame, least: float = 0.8) -> pd.DataFrame:
+    """去掉末尾只更新了部分股票的交易日（如只更新中证500）：用它们算市场广度会失真。补齐后重建即恢复。"""
+    n = b.n.to_numpy(dtype=float)
+    k = len(n)
+    while k > 20 and n[k - 1] < least * np.median(n[max(0, k - 61):k - 1]):
+        k -= 1
+    if k < len(n):
+        log.warning("最近 %d 个交易日只更新了部分股票，未计入市场情绪", len(n) - k)
+    return b.iloc[:k]
+
+
+def market_sentiment(main: str, closes: dict[str, str], vix: str, members: bool = False):
+    """重算市场情绪指数（依赖已建好的 factor_daily）。main: 动量与波动率用的指数；closes: {列名: 指数代码}；
+    members: 只统计当月指数成分股。"""
+    with connect(read_only=False) as con:
+        fix = lambda q: q  # noqa: E731
+        if members:
+            con.execute("""CREATE OR REPLACE TEMP TABLE member_daily AS
+                SELECT f.* FROM factor_daily f
+                JOIN (SELECT DISTINCT code, date_trunc('month', date) AS mon FROM index_member) m
+                ON m.code = f.code AND m.mon = date_trunc('month', f.date)""")
+            fix = lambda q: q.replace("FROM factor_daily", "FROM member_daily")  # noqa: E731
+        breadth = con.execute(fix(BREADTH_SQL)).df()
+        if len(breadth):
+            breadth = drop_partial_days(breadth).merge(con.execute(fix(CONCENTRATION_SQL)).df(), on="date", how="left")
+            sent = compute_sentiment(breadth, _index_close(con, main), _index_close(con, vix))
+            for name, code in closes.items():
+                sent = sent.merge(_index_close(con, code).rename(columns={"close": name}), on="date", how="left")
+            con.register("_sent", sent)
+            con.execute("CREATE OR REPLACE TABLE market_sentiment AS SELECT * FROM _sent")
+            con.unregister("_sent")
+        else:  # 尚无数据或成分股记录
+            con.execute("CREATE OR REPLACE TABLE market_sentiment (date DATE, score DOUBLE, amt_top5 DOUBLE, "
+                        "above_ma20 DOUBLE, breadth DOUBLE, amount_yi DOUBLE)")
+        # 因子截面 + 市场字段（同一日所有股票相同），供公式择时：如 mkt_amt_top5 < 40
+        mf = ", ".join(f"m.{col} AS {name}" for name, col in MARKET_FIELDS.items())
+        con.execute(f"CREATE OR REPLACE VIEW factor_view AS SELECT f.*, {mf} "
+                    "FROM factor_daily f LEFT JOIN market_sentiment m USING (date)")
+
+
+def build_sentiment():
+    market_sentiment("sh.000300", {"hs300": "sh.000300", "zz500": "sh.000905"}, VIX_CODE["cn"])
 
 
 def build_all():
     with connect(read_only=False) as con:
         log.info("building factor_daily ...")
-        con.execute(FACTOR_SQL)
+        con.execute(narrow_factors(FACTOR_SQL))
         n = con.execute("SELECT count(*) FROM factor_daily").fetchone()[0]
-        breadth = con.execute(BREADTH_SQL).df()
-        conc = con.execute(CONCENTRATION_SQL).df()
-        breadth = breadth.merge(conc, on="date", how="left")
-        index = con.execute("SELECT date, close FROM index_daily WHERE code='sh.000300' ORDER BY date").df()
-        sent = compute_sentiment(breadth, index)
-        idx = con.execute("SELECT date, code, close FROM index_daily WHERE code IN ('sh.000300', 'sh.000905')").df()
-        idx = idx.pivot(index="date", columns="code", values="close").rename(
-            columns={"sh.000300": "hs300", "sh.000905": "zz500"}).reset_index()
-        sent = sent.merge(idx, on="date", how="left")
-        con.register("_sent", sent)
-        con.execute("CREATE OR REPLACE TABLE market_sentiment AS SELECT * FROM _sent")
-        con.unregister("_sent")
-        # 因子截面 + 市场字段（同一日所有股票相同），供公式择时：如 mkt_amt_top5 < 40
-        mf = ", ".join(f"m.{col} AS {name}" for name, col in MARKET_FIELDS.items())
-        con.execute(f"CREATE OR REPLACE VIEW factor_view AS SELECT f.*, {mf} "
-                    "FROM factor_daily f LEFT JOIN market_sentiment m USING (date)")
+    build_sentiment()
     log_etl("factors", "ok", f"{n} rows")
     log.info("factor_daily: %d rows", n)

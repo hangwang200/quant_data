@@ -20,6 +20,9 @@ UNIVERSES = {
     "hs300": "沪深300（历史成分）",
     "zz500": "中证500（历史成分）",
     "core": "当前沪深300+中证500",
+    "cyb50": "创业板50（当前名单）",
+    "kc50": "科创50（当前名单）",
+    "ah": "A+H 公司（当前名单）",
 }
 NEUTRALIZE = {"industry": "行业", "size": "市值"}
 
@@ -45,39 +48,53 @@ def clear_cache():
 
 
 # ---------------- 股票池 ----------------
-US_UNIVERSES = {"all": "纳斯达克100（历史成分）", "core": "当前纳斯达克100"}
+US_UNIVERSES = {"all": "标普500+纳斯达克100（历史成分）", "spx": "标普500（历史成分）", "ndx": "纳斯达克100（历史成分）",
+                "core": "当前标普500+纳斯达克100"}
 
 
-def _load_members():
-    df = query_df("SELECT index_code, date, code FROM index_member")
-    if df.empty:
-        return [], {}
+HK_UNIVERSES = {"all": "全部港股（港股通综合 + A+H，当前名单）", "hkc": "中证港股通综合（当前名单）",
+                "hkc100": "中证港股通中国100（当前名单）", "ah": "A+H 公司（当前名单）"}
+
+
+def _load_members() -> dict:
+    """{指数: ([快照日期], [成分股集合])}，按日期升序。"""
+    df = query_df("SELECT index_code, date, code FROM index_member ORDER BY index_code, date")
     df["date"] = pd.to_datetime(df.date).dt.date
-    snaps = {}
+    out: dict = {}
     for (i, d), g in df.groupby(["index_code", "date"]):
-        snaps.setdefault(d, {})[i] = set(g.code)
-    return sorted(snaps), snaps
+        dates, sets = out.setdefault(i, ([], []))
+        dates.append(d)
+        sets.append(set(g.code))
+    return out
+
+
+CURRENT_ONLY = {"cyb50", "kc50", "hkc", "hkc100"}   # 只有当前名单、没有历史成分的指数
 
 
 def universe_codes(universe: str, d: dt.date) -> set | None:
     """信号日 d 时的股票池；None 表示不限制。历史成分取 d 之前最近一次快照。"""
-    if market.current() == "us":  # 美股只有纳斯达克100："当前成分"之外一律按历史成分
-        universe = "core" if universe == "core" else "ndx"
+    mkt = market.current()
+    if mkt == "us" and universe not in ("core", "spx", "ndx"):  # 其余一律按两个指数的历史成分
+        universe = "us_all"
+    if mkt == "hk" and universe not in HK_UNIVERSES:
+        universe = "all"
     if universe in ("all", None, ""):
         return None
     if universe == "core":
         return _cached("core", 300, lambda: set(query_df("SELECT code FROM stock_basic WHERE in_universe").code))
-    if universe not in UNIVERSES and universe != "ndx":
+    if universe == "ah":
+        return _cached("ah", 300, lambda: set(query_df("SELECT DISTINCT code FROM ah_price").code))
+    if universe not in UNIVERSES and universe not in HK_UNIVERSES and universe not in ("spx", "ndx", "us_all"):
         raise ValueError(f"未知股票池: {universe}")
-    dates, snaps = _cached("members", 300, _load_members)
-    if not dates:
-        raise ValueError("缺少历史成分股数据，请先运行: python -m backend.cli members")
-    k = bisect.bisect_right(dates, d) - 1
-    snap = snaps[dates[max(k, 0)]]
-    idx = ("hs300", "zz500") if universe == "hs800" else (universe,)
+    snaps = _cached("members", 300, _load_members)
     out = set()
-    for i in idx:
-        out |= snap.get(i, set())
+    for i in {"hs800": ("hs300", "zz500"), "us_all": ("spx", "ndx")}.get(universe, (universe,)):
+        dates, sets = snaps.get(i, ([], []))
+        if not dates:
+            raise ValueError(f"缺少 {i} 的成分股数据，请先更新成分股")
+        # 只有当前名单的指数固定用最新一份；各指数的快照日期不同，分别查找
+        k = len(dates) - 1 if i in CURRENT_ONLY else max(bisect.bisect_right(dates, d) - 1, 0)
+        out |= sets[k]
     return out
 
 
@@ -107,13 +124,16 @@ def filter_cross_section(df: pd.DataFrame, d: dt.date, universe: str = "all", ex
 
 
 def winsor_z(x: pd.Series) -> pd.Series:
+    """去极值（3×MAD）并标准化。极端值截断后会大量并列（股息率常有两百多只并列第一），
+    因此按原始值补一个极小的差，保住名次：否则"前 20 只"会变成按代码顺序任取。"""
+    order = x.rank(pct=True) * 1e-7
     med = x.median()
     mad = (x - med).abs().median() * 1.4826
     if not np.isfinite(mad) or mad == 0:
         mad = x.std() or 1.0
     x = x.clip(med - 3 * mad, med + 3 * mad)
     sd = x.std()
-    return (x - x.mean()) / (sd if sd and np.isfinite(sd) else 1.0)
+    return (x - x.mean()) / (sd if sd and np.isfinite(sd) else 1.0) + order
 
 
 def neutralize(z: pd.Series, df: pd.DataFrame, how) -> pd.Series:
@@ -165,7 +185,8 @@ def snapshot_columns(names, rules=None, expr: str | None = None) -> list[str]:
 
 
 def load_snapshots(dates, cols) -> dict:
-    df = query_df(f"SELECT code, date, {', '.join(cols)} FROM factor_view WHERE date IN (SELECT unnest(?::DATE[]))",
+    df = query_df(f"SELECT code, date, {', '.join(cols)} FROM factor_view "
+                  "WHERE date IN (SELECT unnest(?::DATE[])) ORDER BY date, code",   # 顺序固定，并列名次才不会每次不同
                   [list(dates)])
     df["date"] = pd.to_datetime(df["date"]).dt.date
     return {d: g for d, g in df.groupby("date")}

@@ -11,7 +11,7 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 
-from backend.db.conn import db_path, query_df
+from backend.db.conn import data_version, query_df
 
 TOP_N = 20
 PRICE_LO, PRICE_HI, MIN_YEARS = 80.0, 150.0, 0.5
@@ -230,10 +230,10 @@ def current() -> dict:
 
 
 @lru_cache(maxsize=2)
-def _cached(stamp: float) -> dict:
+def _cached(stamp: tuple) -> dict:
     return {"current": current(), "backtest": _backtest()}
 
 
 def board() -> dict:
-    out = _cached(db_path().stat().st_mtime)
+    out = _cached(data_version("cb_basic", "cb_daily", "cb_live", "factor_daily"))
     return out | {"strategies": [{"key": k, "label": v[0], "desc": v[1]} for k, v in STRATEGIES.items()]}

@@ -18,7 +18,7 @@ interface Resp {
 }
 interface Preview { ok: boolean; error?: string; dates?: string[]; values?: (number | null)[]; last?: number | null }
 
-const DEFAULT = ['amt_top5', 'score', 'amount_yi']
+const DEFAULT = ['score', 'vix', 'vix_dev', 'idx_dev']
 const MAX = 6
 const TS_FUNCS = 'ma(x,n) ema(x,n) ts_rank(x,n) ts_zscore(x,n) ts_max/ts_min/ts_std(x,n) diff(x,n) lag(x,n) pct_change(x,n) where(c,a,b) + − × ÷ > < and or'
 

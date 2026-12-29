@@ -32,8 +32,8 @@ def test_asof_ignores_unannounced_and_stale():
     v = pd.DataFrame({"code": ["a", "a", "b"], "value": [1.0, 2.0, 3.0],
                       "report_date": pd.to_datetime(["2024-12-31", "2025-03-31", "2022-12-31"]),
                       "effective_date": pd.to_datetime(["2025-03-01", "2025-04-30", "2023-04-30"])})
-    out = F._asof(v, [dt.date(2025, 4, 1)])[dt.date(2025, 4, 1)]
-    assert out.to_dict() == {"a": 1.0}
+    out = F._asof(v, [dt.date(2025, 4, 1), dt.date(2025, 5, 1)], {"b": 0, "a": 1})
+    np.testing.assert_array_equal(out, [[np.nan, 1.0], [np.nan, 2.0]])
 
 
 def test_sector_of():

@@ -1,4 +1,4 @@
-"""Sync data/*.duckdb with a private Hugging Face dataset repo.
+"""Sync data/*.duckdb with the Hugging Face dataset repo (public: teaching demo data).
 
 Usage:
     python scripts/hf_data.py upload     # local -> HF
@@ -12,7 +12,7 @@ from pathlib import Path
 from huggingface_hub import HfApi, hf_hub_download, whoami
 
 REPO_NAME = "quant_data"
-FILENAMES = ["quant.duckdb", "us.duckdb"]  # A 股、美股纳斯达克100
+FILENAMES = ["quant.duckdb", "us.duckdb", "hk.duckdb"]  # A 股、美股、港股
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 

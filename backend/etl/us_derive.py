@@ -14,7 +14,8 @@ import pandas as pd
 from backend.db.conn import connect, query_df, upsert_df
 
 # 财报 EPS 按每普通股披露、股价按每 ADS 报价的公司：{代码: 每 ADS 对应的普通股数}
-ADS_RATIO = {"PDD": 4.0, "JD": 2.0, "NTES": 5.0, "BIDU": 8.0, "TCOM": 1.0}
+ADS_RATIO = {"PDD": 4.0, "JD": 2.0, "NTES": 5.0, "BIDU": 8.0, "TCOM": 1.0,
+             "BRK.B": 1 / 1500}   # 财报 EPS 按 A 类股披露，1 股 A 类 = 1500 股 B 类
 # 普通股拆细前的旧口径（隐含股数不足 2 亿）下的比例
 ADS_RATIO_OLD = {"BIDU": 0.1, "TCOM": 0.125}
 CURRENCIES = {"人民币": ("美元", None), "欧元": ("美元", "欧元"), "俄罗斯卢布": ("美元", "卢布")}
@@ -176,7 +177,7 @@ def build_tables():
         "code": x.code, "report_date": x.report_date, "notice_date": x.notice_date,
         "effective_date": x.effective_date, "inventory": _col(x, "存货"), "receivable": _col(x, "应收账款"),
         "other_cur_liab": _col(x, "其他流动负债"), "op_cash_net": x.op_cash_net,
-        "cash": _col(x, "现金及现金等价物"), "trade_fin": trade, "short_loan": _col(x, "短期债务"),
+        "cash": _col(x, "现金及现金等价物", "现金及存放同业款项"), "trade_fin": trade, "short_loan": _col(x, "短期债务"),
         "due_1y": _col(x, "长期负债(本期部分)"), "note_payable": _col(x, "应付票据(流动)"),
         "total_cur_liab": _col(x, "流动负债合计"),
     })

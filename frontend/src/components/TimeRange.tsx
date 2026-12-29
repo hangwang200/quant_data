@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { cx } from './ui'
 
-export type Preset = '1M' | '3M' | '6M' | 'YTD' | '1Y' | '3Y' | '5Y' | 'ALL' | 'CUSTOM'
+export type Preset = '1M' | '3M' | '6M' | 'YTD' | '1Y' | '3Y' | '5Y' | '10Y' | 'ALL' | 'CUSTOM'
 export interface Win { preset: Preset; start?: string; end?: string }
 
-const LABEL: Record<Preset, string> = { '1M': '1月', '3M': '3月', '6M': '6月', YTD: '今年', '1Y': '1年', '3Y': '3年', '5Y': '5年', ALL: '全部', CUSTOM: '自定义' }
-const MONTHS: Partial<Record<Preset, number>> = { '1M': 1, '3M': 3, '6M': 6, '1Y': 12, '3Y': 36, '5Y': 60 }
+const LABEL: Record<Preset, string> = { '1M': '1月', '3M': '3月', '6M': '6月', YTD: '今年', '1Y': '1年', '3Y': '3年', '5Y': '5年', '10Y': '10年', ALL: '全部', CUSTOM: '自定义' }
+const MONTHS: Partial<Record<Preset, number>> = { '1M': 1, '3M': 3, '6M': 6, '1Y': 12, '3Y': 36, '5Y': 60, '10Y': 120 }
 
 function iso(d: Date) { return d.toISOString().slice(0, 10) }
 

@@ -116,6 +116,8 @@ def _view(group: pd.DataFrame, ind: pd.DataFrame, sty: pd.DataFrame, ind_x: pd.D
 
 def _bench_codes(benchmark: str):
     """返回函数 d -> 基准成分代码集合（None 表示全部沪市股票）。"""
+    if benchmark.startswith("hk."):
+        return lambda d, codes: U.universe_codes("hkc100" if benchmark == "hk.HKC100" else "all", d) or set(codes)
     if benchmark.startswith("us."):
         return lambda d, codes: U.universe_codes("ndx" if benchmark == "us.NDX" else "spx", d)
     idx = {"sh.000300": "hs300", "sh.000905": "zz500"}.get(benchmark)
@@ -167,7 +169,7 @@ def attribute(weights: dict, nav: pd.Series, benchmark: str) -> dict:
             r = cf[i].astype(float) / cf[ip].astype(float) - 1
         r = np.nan_to_num(r)
         traded = np.isfinite(close[i, j])
-        if traded.sum() < (50 if current_market() == "us" else 100):
+        if traded.sum() < (50 if current_market() != "cn" else 100):
             continue
         f, market, r2 = solve_day(X[traded], r[j[traded]], mv[traded])
         w = np.zeros(n)

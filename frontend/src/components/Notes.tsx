@@ -3,7 +3,7 @@ import { Button, ErrorBox, Loading } from './ui'
 import { api } from '../lib/api'
 import { useFetch } from '../lib/hooks'
 
-export interface Note { id: number; code: string; market: 'cn' | 'us'; name: string; tags: string[]; content: string; created_at: string; updated_at: string | null }
+export interface Note { id: number; code: string; market: 'cn' | 'us' | 'hk'; name: string; tags: string[]; content: string; created_at: string; updated_at: string | null }
 
 /** 标出命中的关键字（空格分隔，不分大小写） */
 export function Highlight({ text, q }: { text: string; q: string }) {

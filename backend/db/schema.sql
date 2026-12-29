@@ -237,3 +237,19 @@ CREATE TABLE IF NOT EXISTS cb_live (
     conv_price DOUBLE, trigger_ratio DOUBLE, trigger_price DOUBLE, stock_price DOUBLE,
     redeem_price DOUBLE, count_text VARCHAR, redeem_status VARCHAR, redeem_clause VARCHAR
 );
+
+-- A+H 公司：A 股代码与 H 股代码（仅 A 股库使用）
+CREATE TABLE IF NOT EXISTS ah_pair (
+    code VARCHAR PRIMARY KEY, h_code VARCHAR, name VARCHAR
+);
+
+-- AH 溢价率因子用：同一公司在另一市场的不复权收盘价（A 股库存 H 股港元价，港股库存 A 股人民币价）
+CREATE TABLE IF NOT EXISTS ah_price (
+    code VARCHAR, date DATE, other_close DOUBLE,
+    PRIMARY KEY (code, date)
+);
+
+-- 1 港元 = x 人民币（外管局中间价）
+CREATE TABLE IF NOT EXISTS hkd_rate (
+    date DATE PRIMARY KEY, hkdcny DOUBLE
+);

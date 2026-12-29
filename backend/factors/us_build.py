@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from backend.db.conn import connect, log_etl
 from backend.market import VIX_CODE
-from backend.factors.build import BREADTH_SQL, CONCENTRATION_SQL, MARKET_FIELDS, compute_sentiment, narrow_factors
+from backend.factors.build import market_sentiment, narrow_factors
 
 US_FACTOR_SQL = """
 CREATE OR REPLACE TABLE factor_daily AS
@@ -127,11 +127,6 @@ ASOF LEFT JOIN adj c0 ON t.code = c0.code AND t.date_1y >= c0.date
 """
 
 
-def _members_only(sql: str) -> str:
-    """市场指标只统计当月的指数成分股（标普500 与纳斯达克100 的并集）。"""
-    return sql.replace("FROM factor_daily", "FROM member_daily")
-
-
 def build_us():
     """须在 use_market("us") 内调用。"""
     with connect(read_only=False) as con:
@@ -142,28 +137,5 @@ def build_us():
 
 
 def build_us_sentiment():
-    """重算市场情绪指数（依赖已建好的 factor_daily）。须在 use_market("us") 内调用。"""
-    with connect(read_only=False) as con:
-        con.execute("""CREATE OR REPLACE TEMP TABLE member_daily AS
-            SELECT f.* FROM factor_daily f
-            JOIN (SELECT DISTINCT code, date_trunc('month', date) AS mon FROM index_member) m
-            ON m.code = f.code AND m.mon = date_trunc('month', f.date)""")
-        breadth = con.execute(_members_only(BREADTH_SQL)).df()
-        conc = con.execute(_members_only(CONCENTRATION_SQL)).df()
-        index, ndx, vix = (con.execute("SELECT date, close FROM index_daily WHERE code = ? ORDER BY date", [c]).df()
-                      for c in ("us.SPX", "us.NDX", VIX_CODE["us"]))
-        if len(breadth):
-            sent = compute_sentiment(breadth.merge(conc, on="date", how="left"), index, vix)
-            for name, x in (("spx", index), ("ndx", ndx)):
-                sent = sent.merge(x.rename(columns={"close": name}), on="date", how="left")
-        else:  # 尚无成分股记录
-            con.execute("CREATE OR REPLACE TABLE market_sentiment (date DATE, score DOUBLE, amt_top5 DOUBLE, "
-                        "above_ma20 DOUBLE, breadth DOUBLE, amount_yi DOUBLE)")
-            sent = None
-        if sent is not None:
-            con.register("_sent", sent)
-            con.execute("CREATE OR REPLACE TABLE market_sentiment AS SELECT * FROM _sent")
-            con.unregister("_sent")
-        mf = ", ".join(f"m.{col} AS {name}" for name, col in MARKET_FIELDS.items())
-        con.execute(f"CREATE OR REPLACE VIEW factor_view AS SELECT f.*, {mf} "
-                    "FROM factor_daily f LEFT JOIN market_sentiment m USING (date)")
+    """须在 use_market("us") 内调用。只统计当月的指数成分股（标普500 与纳斯达克100 的并集）。"""
+    market_sentiment("us.SPX", {"spx": "us.SPX", "ndx": "us.NDX"}, VIX_CODE["us"], members=True)

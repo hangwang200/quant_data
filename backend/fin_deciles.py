@@ -56,7 +56,20 @@ US_SECTORS = {
     "金融": "资产管理与托管银行|区域性银行|人寿与健康保险|财产与意外伤害保险|特殊金融服务|投资银行业与经纪业|保险经纪商|综合性银行|多元化保险|消费信贷|综合金融服务|再保险|综合性资本市场|多领域控股",
     "商务科研服务": "数据处理与外包服务|综合支持服务|贸易公司与经销商|调查和咨询服务|人力资源与就业服务|办公服务与用品",
 }
-SECTORS = {k: v.split("|") + [x for x in US_SECTORS[k].split("|") if x] for k, v in SECTORS.items()}
+# 港股（恒生行业分类，东方财富名称）；"消费"类里的汽车、旅游等按恒生口径归入消费
+HK_SECTORS = {
+    "资源能源": "煤炭|石油及天然气|黄金及贵金属|一般金属及矿石",
+    "原材料": "原材料",
+    "装备制造": "工业工程",
+    "科技传媒": "资讯科技器材|软件服务|半导体|电讯|媒体及娱乐",
+    "消费": "农业产品|食物饮品|纺织及服饰|旅游及消闲设施|消费者主要零售商|专业零售|家庭电器及用品|汽车",
+    "医药卫生": "药品及生物科技|其他医疗保健",
+    "公用交运环保": "公用事业|工用运输",
+    "地产建筑": "地产|建筑",
+    "金融": "银行|保险|其他金融",
+    "商务科研服务": "支援服务|工用支援|综合企业",
+}
+SECTORS = {k: [x for t in (v, US_SECTORS[k], HK_SECTORS[k]) for x in t.split("|") if x] for k, v in SECTORS.items()}
 _SECTOR_OF = {ind: k for k, v in SECTORS.items() for ind in v}
 
 # 跨大类的行业子集：只用于指标分层的行业筛选，不参与 SECTORS（归因、诊断按 SECTORS 互斥分类做回归）
@@ -230,7 +243,7 @@ def _in_sector(df: pd.DataFrame, sector: str | None) -> pd.DataFrame:
 
 
 def _min_stocks(sector: str | None) -> int:
-    if market.current() == "us":
+    if market.current() != "cn":
         return GROUPS * (2 if sector else 5)
     return GROUPS * (5 if sector else 20)
 
@@ -241,7 +254,7 @@ def _eligible(industry: pd.Series, ok: np.ndarray, neutral: bool) -> np.ndarray:
         return ok
     ind = industry.fillna("未分类").values
     size = pd.Series(ind[ok]).value_counts()
-    least = 3 if market.current() == "us" else MIN_INDUSTRY
+    least = 3 if market.current() != "cn" else MIN_INDUSTRY
     return ok & (pd.Series(ind).map(size).fillna(0).values >= least)
 
 
@@ -364,7 +377,7 @@ def decile_at(d: dt.date, sector: str | None = None, neutral: bool = False) -> l
     have = _available_fields()
     P = U.price_panel()
     cal, cidx = P["cal"], P["cidx"]
-    if market.current() == "us":  # 与 effective_date 的上限一致
+    if market.current() != "cn":  # 与 effective_date 的上限一致
         def deadline(p):
             return p + dt.timedelta(days=75)
     else:

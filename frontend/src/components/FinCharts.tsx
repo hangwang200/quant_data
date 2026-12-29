@@ -2,7 +2,7 @@ import { Card, ErrorBox, Loading, Segmented } from './ui'
 import { TimeRange, windowBounds, type Win } from './TimeRange'
 import { Chart, axisStyle } from './Chart'
 import { useFetch, useStored } from '../lib/hooks'
-import { isUs } from '../lib/market'
+import { byMarket, isCn, isHk, isUs } from '../lib/market'
 import { useColors } from '../lib/theme'
 import { money } from '../lib/format'
 import type { Row } from '../lib/api'
@@ -40,7 +40,7 @@ export function FinCharts({ code }: { code: string }) {
     const x = data.map(r => r.report_date)
     const yi = (v: number | null) => (v == null ? null : +(v / 1e8).toFixed(2))
     const latest = data[data.length - 1]
-    const unit = isUs ? '亿美元' : '亿元'
+    const unit = byMarket({ cn: '亿元', hk: '亿港元', us: '亿美元' })
     return (
       <div className="grid gap-6 xl:grid-cols-2">
         <div>
@@ -61,14 +61,14 @@ export function FinCharts({ code }: { code: string }) {
         <div>
           <h3 className="mb-1 text-[13px] font-semibold">费用结构（{unit}，年初至报告期末累计）</h3>
           {!data.some(r => [r.op_cost, r.sell_exp, r.admin_exp, r.rd_exp, r.fin_exp].some(v => v != null))
-            ? <div className="py-24 text-center text-faint">没有这些费用科目的数据（银行、保险等公司的利润表结构不同）</div> : (
+            ? <div className="py-24 text-center text-faint">{isHk ? '港股数据源没有费用明细' : '没有这些费用科目的数据（银行、保险等公司的利润表结构不同）'}</div> : (
           <Chart height={280} option={{
             xAxis: { type: 'category', data: x, ...axisStyle(c), splitLine: { show: false } },
             yAxis: { type: 'value', ...axisStyle(c) },
             series: [
               { name: '营业支出', type: 'bar', stack: 'e', data: data.map(r => yi(r.op_cost)), barMaxWidth: 18 },
               { name: '销售费用', type: 'bar', stack: 'e', data: data.map(r => yi(r.sell_exp)) },
-              { name: isUs ? '其他营业费用' : '管理费用', type: 'bar', stack: 'e', data: data.map(r => yi(r.admin_exp)) },
+              { name: !isCn ? '其他营业费用' : '管理费用', type: 'bar', stack: 'e', data: data.map(r => yi(r.admin_exp)) },
               ...(isUs ? [{ name: '研发费用', type: 'bar' as const, stack: 'e', data: data.map(r => yi(r.rd_exp)) }] : []),
               { name: '财务费用', type: 'bar', stack: 'e', data: data.map(r => yi(r.fin_exp)) },
             ],

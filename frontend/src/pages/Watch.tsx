@@ -9,7 +9,7 @@ import { NotesPanel, type Note } from '../components/Notes'
 import { TagEditor, removeWatch, saveWatch, type WatchItem } from '../components/WatchControls'
 import { useFetch, useStored } from '../lib/hooks'
 import { useColors } from '../lib/theme'
-import { isUs } from '../lib/market'
+import { byMarket, isUs } from '../lib/market'
 import { fmt, pct, shortCode, trendClass } from '../lib/format'
 
 type Basis = 'self' | 'market'
@@ -231,7 +231,7 @@ export default function Watch() {
   return (
     <>
       <PageHeader eyebrow="Watchlist" title="关注看板" desc="关注的公司按估值和生意模式落在四个象限；点击圆点可改标签、打分和记笔记"
-        right={<StockSearch placeholder={isUs ? '添加美股…' : '添加 A 股…'} onSelect={r => act(async () => { await saveWatch(r.code, {}); setSel(r.code) })} />} />
+        right={<StockSearch placeholder={byMarket({ cn: '添加 A 股…', hk: '添加港股…', us: '添加美股…' })} onSelect={r => act(async () => { await saveWatch(r.code, {}); setSel(r.code) })} />} />
       {err && <div className="mb-4"><ErrorBox error={err} /></div>}
       {error ? <ErrorBox error={error} /> : !data ? <Loading /> : !data.rows.length ? (
         <Card><Empty text="还没有关注的公司。用右上角搜索添加，或在选股器、个股看板里点 ☆。" /></Card>

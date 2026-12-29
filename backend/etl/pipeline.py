@@ -54,14 +54,62 @@ def sync_index():
     sync_vix()
 
 
+SCOPES = {"all": "全 A 股(含退市)", "core": "当前沪深300+中证500", "hs300": "沪深300", "zz500": "中证500", "cyb50": "创业板50",
+          "kc50": "科创50", "ah": "A+H 公司", "watch": "关注看板里的 A 股"}
+
+
+def parse_scope(scope: str) -> list[str]:
+    parts = [x.strip() for x in scope.split(",") if x.strip()]
+    bad = [x for x in parts if x not in SCOPES]
+    if bad or not parts:
+        raise ValueError(f"未知范围: {','.join(bad) or '空'}；可选 {', '.join(SCOPES)}")
+    return parts
+
+
 def universe_codes(scope: str = "all") -> list[str]:
-    """all: 2014 年以来上市过的全部 A 股（含退市股，消除幸存者偏差）；core: 当前沪深300+中证500。"""
-    if scope == "core":
-        sql = "SELECT code FROM stock_basic WHERE in_universe ORDER BY code"
-    else:
-        sql = (f"SELECT code FROM stock_basic WHERE status = 1 OR out_date >= DATE '{PRICE_START}' "
-               "ORDER BY in_universe DESC, code")
-    return query_df(sql).code.tolist()
+    """scope 可用逗号组合，如 "zz500,cyb50,kc50"。
+    all: 2014 年以来上市过的全部 A 股（含退市股，消除幸存者偏差）；指数取最近一次成分股名单。"""
+    parts = parse_scope(scope)
+    if "all" in parts:
+        return query_df(f"SELECT code FROM stock_basic WHERE status = 1 OR out_date >= DATE '{PRICE_START}' "
+                        "ORDER BY in_universe DESC, code").code.tolist()
+    out: set[str] = set()
+    for x in parts:
+        if x == "core":
+            got = query_df("SELECT code FROM stock_basic WHERE in_universe").code
+        elif x == "ah":
+            got = query_df("SELECT code FROM ah_pair").code
+        elif x == "watch":
+            from backend import user_store
+            got = [w["code"] for w in user_store.list_watch("cn")]
+        else:
+            got = query_df("SELECT code FROM index_member WHERE index_code = ? AND date = "
+                           "(SELECT max(date) FROM index_member WHERE index_code = ?)", [x, x]).code
+        if x != "watch" and not len(got):
+            raise ValueError(f"还没有 {SCOPES[x]} 的名单，请先运行: python -m backend.cli {'ah' if x == 'ah' else 'focus'}")
+        out |= set(got)
+    known = set(query_df("SELECT code FROM stock_basic").code)
+    return sorted(out & known)
+
+
+def sync_focus_members():
+    """创业板50（国证官网）、科创50（中证官网）当前成分。两者都只提供当前名单，按月累积快照。"""
+    import requests
+    from backend.etl.hk import csindex_members
+    today = dt.date.today()
+    r = requests.get("https://www.cnindex.com.cn/sample-detail/detail", timeout=30, headers={"User-Agent": "Mozilla/5.0"}, params={
+        "indexcode": "399673", "dateStr": today.strftime("%Y-%m"), "pageNum": 1, "rows": 200})
+    r.raise_for_status()
+    got = {"cyb50": ["sz." + x["seccode"] for x in r.json()["data"]["rows"]],
+           "kc50": ["sh." + x for x in csindex_members("000688").code]}
+    for index, codes in got.items():
+        if len(codes) != 50:
+            raise ValueError(f"{index} 名单为 {len(codes)} 只，疑似数据源异常")
+        with connect(read_only=False) as con:
+            con.execute("DELETE FROM index_member WHERE index_code = ? AND date_trunc('month', date) = date_trunc('month', ?::DATE)",
+                        [index, today])
+        upsert_df("index_member", pd.DataFrame({"index_code": index, "date": today, "code": codes}), ["index_code", "date", "code"])
+    log_etl("focus_members", "ok", "创业板50、科创50")
 
 
 def _spot_fill(codes: list[str], last: dict) -> set[str]:
@@ -196,7 +244,8 @@ def sync_index_members(start_year: int = 2014):
     import time as _t
     # 当月快照：先删掉旧的"今天"快照，避免累积
     with connect(read_only=False) as con:
-        con.execute("DELETE FROM index_member WHERE date > last_day(current_date - INTERVAL 1 MONTH)")
+        con.execute("DELETE FROM index_member WHERE index_code IN ('hs300', 'zz500') "
+                    "AND date > last_day(current_date - INTERVAL 1 MONTH)")
     baostock_src.login()
     frames, errors = [], []
     try:

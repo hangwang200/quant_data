@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Badge, Button, Card, ErrorBox, Field, PageHeader, Segmented } from '../components/ui'
 import { FormulaInput } from '../components/FactorSelect'
+import { FILTER_EXAMPLES, FormulaExamples, SCORE_EXAMPLES } from '../components/FormulaExamples'
 import { api, type Row } from '../lib/api'
 import { useFetch } from '../lib/hooks'
 import { useMeta } from '../lib/meta'
@@ -29,6 +30,7 @@ const MKT_FIELDS: [string, string][] = [
 
 const FUNCS: [string, string][] = [
   ['rank(x)', '截面百分位排名 0~1'], ['zscore(x)', '截面去极值标准化'], ['demean(x)', '截面去均值'],
+  ['top(x, 10)', 'x 最大的 10 只 → 1，其余 0'], ['bottom(x, 10)', 'x 最小的 10 只 → 1，其余 0'],
   ['ind_rank(x)', '行业内排名'], ['ind_zscore(x)', '行业内标准化'], ['where(c, a, b)', '条件为真取 a 否则 b'],
   ['a if c else b', '同 where'], ['min(a, b) / max(a, b)', '逐元素最小/最大'], ['clip(x, lo, hi)', '截断'],
   ['fillna(x, v)', '缺失值填充'], ['isnull(x)', '是否缺失 → 1/0'], ['abs log sqrt sign exp', '数学函数'],
@@ -89,6 +91,8 @@ export default function Formulas() {
           <Card title="编辑公式">
             <div className="space-y-4">
               <FormulaInput value={expr} onChange={setExpr} rows={3} placeholder="例如：rank(ep) + rank(roe_ann)" />
+              <FormulaExamples open items={FILTER_EXAMPLES} onPick={e => { setExpr(e.expr); setBetter('high') }} note="只要前 5 / 前 10 只：用 top 或 bottom，把数字换成你要的只数。这类公式的结果是 1（选中）或 0，适合作选股器和回测的过滤公式。" />
+              <FormulaExamples items={SCORE_EXAMPLES} onPick={e => { setExpr(e.expr); setBetter(e.better ?? 'high') }} note="打分公式：给每只股票一个分数，适合因子分析和回测打分。" />
               <div className="min-h-[22px] text-[12px]">
                 {prev == null ? null : prev.ok
                   ? <span className="text-down">✓ 公式有效 · {prev.date} 截面覆盖 {prev.coverage}/{prev.n} 只

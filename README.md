@@ -29,12 +29,14 @@ cd frontend && npm install && npm run dev      # 打开 http://localhost:5173
 | `python -m backend.cli etl` | 全流程：股票列表(首次) → 指数 → 行情(增量) → 财报/分红(补齐) → 因子 |
 | `python -m backend.cli etl --with-st` | 同上，并更新历史 ST、退市股股本、历史成分股（较慢，建议每月一次） |
 | `python -m backend.cli etl --refresh-stocks` | 同上，并强制刷新股票列表 / 当前成分股 |
-| `python -m backend.cli etl --scope core` | 只更新当前沪深300+中证500（约 800 只） |
+| `python -m backend.cli etl --scope zz500,cyb50,kc50,watch` | 只更新部分股票的行情，可组合：`hs300` `zz500` `cyb50` `kc50` `core` `ah` `watch`（关注看板） |
+| `python -m backend.cli focus` | 更新创业板50、科创50 当前名单（首次用 `cyb50`/`kc50` 前运行） |
+| `python -m backend.cli hk` / `ah` | 港股全部数据（约 10 分钟）/ 只更新 A+H 公司的 H 股行情；都会重算 AH 溢价率 |
 | `python -m backend.cli prices` | 仅增量更新行情（全 A 股，已退市且已有数据的跳过） |
 | `python -m backend.cli finextra` | 补拉资产负债表/现金流量表字段（存货、应收、其他应付、经营现金流等，约 35 分钟），供财报页「指标分层」使用 |
 | `python -m backend.cli st` / `shares` / `members` / `dividends` | 历史 ST / 退市股流通股本 / 历史成分股 / 分红送配 |
 | `python -m backend.cli financials --date 2024-12-31` | 下载指定报告期财报（可多次 `--date`） |
-| `python -m backend.cli factors` | 仅重建因子表和情绪指数 |
+| `python -m backend.cli factors [--all]` | 仅重建因子表和情绪指数；`--all` 同时重建美股、港股（拉取新代码后若新增了因子，需运行一次） |
 | `python -m backend.cli us` | 美股（标普500 + 纳斯达克100）：历史成分股、行情、财报、因子，写入 `data/us.duckdb`（首次约 25 分钟；`--codes V,MA` 只重取指定代码，`--full` 全部重取） |
 | `python -m pytest tests` | 运行测试（使用临时数据库，不影响本地数据） |
 
@@ -77,6 +79,11 @@ Windows 下 DuckDB 打开文件时会加独占锁，否则上传会报 `Permissi
 - **公式因子**：在「公式因子」页用表达式组合因子，如 `rank(ep) + rank(roe_ann)`、
   `(dividend_yield > 3) and (roe_ann > 10)`；支持四则运算、比较、and/or/not、where、rank/zscore/行业内排名等。
   表达式经 AST 白名单校验，不执行任意代码。
+- **因子看板**：默认每期等权买分数最高的 20 只（可改 10/30，日均成交额 ≥0.5 亿），按扣成本年化排序；按收盘价估算，选定后用回测确认。
+- **单因子页**：「分组股票」列出任一调仓日 G1–GN 的股票、因子值和下期收益（G1 最差，GN 最好）；「修改因子」可按权重组合或写公式，先试算，
+  保存后成为公式因子，内置因子不会被改动。
+- **只要前 N 只**：公式里用 `top(dividend_yield, 10)`、`bottom(ah_premium, 5)`（选中为 1，否则为 0），作选股器或回测的过滤公式；
+  回测也可直接把持仓数量设为 5 或 10；单因子页另给出“只买前 5 / 10 / 20 只”的历史表现和名单。
 - **因子分析**：Rank IC / ICIR / t 值、N 分组分层回测（多空、单调性、换手）、IC 衰减、因子相关性矩阵，可行业/市值中性化。
 - **市场指标与融合指标**：总览页可查看情绪各分项、成交额、换手中位数、大涨/大跌家数，以及
   **近一周成交额前 5% 个股占总成交额比例**（每只股票近 5 个交易日成交额合计，全市场排名前 5% 的占比，衡量资金集中/拥挤）。
@@ -110,6 +117,17 @@ Windows 下 DuckDB 打开文件时会加独占锁，否则上传会报 `Permissi
 - 分拆（如 eBay 分拆 PayPal）未做复权；数据源漏记的拆股在 `backend/etl/us.py` 中手工修正。
 - 基准为价格指数（不含股息）。
 
+## 港股与 AH 溢价率
+
+- **范围**：中证港股通综合（930930）成分 + 全部 A+H 公司，写入 `data/hk.duckdb`；其中标出中证港股通中国100（930957）。
+  恒生综合指数（HSCI）的完整名单是收费数据，官网只公开前 10 大，故用前者代替。
+- **来源**：成分与港股通中国100 指数为中证官网，行情和恒生指数为新浪，财报、行业、A/H 代码对应为东方财富，汇率为外管局中间价。
+- **AH 溢价率** `ah_premium` = A 股价 ÷（H 股价 × 汇率）− 1（%，不复权价）。A 股、港股的选股、因子分析、回测和公式都能用；
+  默认方向在 A 股为越低越好，在港股为越高越好。A 股库中的名单也可作股票池「A+H 公司」。
+- **估值口径**：市值 = H 股价 × 总股本（含 A 股），PE、PB 用 TTM 净利润和净资产总额计算，不用数据源的 EPS（拆股口径混用）。
+- **局限**：只有当前名单，没有历史成分和已退市公司，历史回测和因子分析有幸存者偏差；数据源没有公告日，年报按报告期后 92 天、
+  其余按 62 天可用；没有资产负债表和费用明细。
+
 ## 关注看板与公司笔记
 
 A 股、美股各自显示，数据都存在 `data/user.db`（SQLite，不进 Git）。它与行情库分开，重建或下载行情库不会影响它；
@@ -131,6 +149,8 @@ A 股、美股各自显示，数据都存在 `data/user.db`（SQLite，不进 Gi
   其他程序（Jupyter、VS Code 插件）打开数据库仍会占用文件，更新前请关闭。取数统一用 `query_df` / `connect`，不要自己 `duckdb.connect`。
 - **小数精度**：因子列存 32 位（约 7 位有效数字），价格、收益率、成交额为 64 位；`query_df` 会转回 64 位再返回。
 - **缓存**：ST、可转债、指标分层按所用的表是否更新来判断（`data_version`），无关写入不会触发重算。
+- **分析结果**：因子看板、单因子、相关性、诊断、归因和指标分层的结果存 `data/cache.db`，重启后直接显示；数据更新后先显示上次结果，
+  同时后台重算。删掉该文件只会导致重新计算。修改计算代码后旧结果自动作废。
 - **数据库瘦身**：反复重建表会留下空闲空间，可用 `COPY FROM DATABASE` 写入新文件来回收。
 
 ## 目录
@@ -148,7 +168,7 @@ backend/
   cli.py        命令行
 scripts/
   hf_data.py    数据库快照与 Hugging Face 同步（upload / download）
-data/           quant.duckdb、us.duckdb、user.db（均不进 Git）
+data/           quant.duckdb、us.duckdb、hk.duckdb、user.db（均不进 Git）
 frontend/       React + Vite + Tailwind + ECharts
 tests/          合成数据测试
 ```

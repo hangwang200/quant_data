@@ -18,7 +18,7 @@ import duckdb
 import numpy as np
 
 from backend import market
-from backend.config import DB_PATH, US_DB_PATH
+from backend.config import DB_PATH, HK_DB_PATH, US_DB_PATH
 
 SCHEMA = Path(__file__).with_name("schema.sql")
 _initialized: set = set()
@@ -30,7 +30,7 @@ READ_CONFIG = {"memory_limit": "4GB"}   # 默认会用到物理内存的 80%
 
 
 def db_path() -> Path:
-    return US_DB_PATH if market.current() == "us" else DB_PATH
+    return {"us": US_DB_PATH, "hk": HK_DB_PATH}.get(market.current(), DB_PATH)
 
 
 def _marker(path: Path) -> Path:
@@ -66,8 +66,8 @@ def init_db():
         con = _open(read_only=False)
         try:
             con.execute(SCHEMA.read_text(encoding="utf-8"))
-            if market.current() == "us":
-                con.execute(SCHEMA.with_name("us_schema.sql").read_text(encoding="utf-8"))
+            if market.current() != "cn":
+                con.execute(SCHEMA.with_name(f"{market.current()}_schema.sql").read_text(encoding="utf-8"))
         finally:
             con.close()
         _initialized.add(path)

@@ -85,7 +85,8 @@ def board(years: int = 5) -> dict:
     ranks = {c: _rank(snap[c].where(snap[c] > 0)) for c in VAL_METRICS}
     annual = query_df("""SELECT f.code, f.report_date, f.roe, f.gross_margin, f.net_profit, e.op_cash_net
                          FROM financial_report f LEFT JOIN fin_extra e USING (code, report_date)
-                         WHERE month(f.report_date) = 12 AND f.report_date >= ?""", [dt.date(latest.year - 7, 1, 1)])
+                         WHERE {annual} AND f.report_date >= ?""".format(
+        annual="f.is_annual" if current() == "hk" else "month(f.report_date) = 12"), [dt.date(latest.year - 7, 1, 1)])
     codes = [i["code"] for i in items]
     basic = query_df("SELECT code, name, industry, status FROM stock_basic WHERE code IN (SELECT unnest(?::VARCHAR[]))",
                      [codes]).set_index("code")

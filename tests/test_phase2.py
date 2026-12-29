@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from backend.backtest import universe as U
-from backend.backtest.engine import BacktestParams, FactorSpec, run_backtest
+from backend.backtest.engine import BacktestParams, FactorSpec, run_backtest, score_cross_section
 from backend.db.conn import connect, upsert_df
 from backend.formula import FormulaError, base_columns, evaluate, invalidate, validate
 
@@ -125,3 +125,106 @@ def test_market_field_in_stock_formula(synth_db):
     assert len(df) == 3
     df = screener.screen([], expr="mkt_amt_top5 > 50")
     assert len(df) == 0
+
+
+def test_group_members_match_quantile_returns(synth_db, monkeypatch):
+    """分组列表与分层回测口径一致；可试算未保存的公式，且不影响其他请求。"""
+    from fastapi.testclient import TestClient
+
+    from backend import analysis, formula
+    from backend.api.main import app
+    rng = np.random.default_rng(3)
+    codes = [f"c{i:02d}" for i in range(30)]
+    base = {d: pd.DataFrame({"code": codes, "date": d, "name": codes, "industry": ["A"] * 29 + [np.nan], "listed_days": 999, "is_st": 0, "close": 1.0,
+                             "close_hfq": 1.0, "float_mv": 1.0, "amount_20": 1.0, "pe_ttm": 5.0, "pb": rng.permutation(30) + 1.0,
+                             "ep": rng.permutation(30) + 1.0}) for d in U.signal_dates(synth_db["days"], "M")}
+    ret = {d: pd.Series(rng.normal(0, .05, 30), index=codes) for d in base}
+    monkeypatch.setattr(U, "load_snapshots", lambda dates, cols: {d: base[d] for d in dates})
+    monkeypatch.setattr(analysis, "_forward_returns", lambda P, sig: {d: ret[d] for d in sig[:-1]})
+    p = analysis.AnalysisParams(factor="ep", start=synth_db["days"][0])
+    full, sig = analysis.analyze_factor(p), sorted(base)
+    m = analysis.group_members(p, sig[4])
+    nav = full["quantiles"]["nav"]
+    for g in range(1, 6):
+        got = [x["ret"] for x in m["rows"] if x["group"] == g]
+        assert len(got) == 6 and np.mean(got) == pytest.approx(nav[f"G{g}"][5] / nav[f"G{g}"][4] - 1, abs=1e-5)
+    assert min(x["value"] for x in m["rows"] if x["group"] == 5) > max(x["value"] for x in m["rows"] if x["group"] == 1)
+    last = analysis.group_members(p)
+    assert last["date"] == str(sig[-1]) and last["next_date"] is None and all(x["ret"] is None for x in last["rows"])
+    assert {x["industry"] for x in m["rows"]} == {"A", None}      # 缺行业信息时输出 null，而不是无法序列化的 NaN
+    # 试算公式：方向取反后分组颠倒
+    c = TestClient(app)
+    body = {"factor": "ep", "start": str(synth_db["days"][0]), "date": str(sig[4])}
+    a = c.post("/api/analysis/members", json=body).json()
+    b = c.post("/api/analysis/members", json=body | {"draft_expr": "-1 * zscore(ep)"}).json()
+    top = lambda r, g: {x["code"] for x in r["rows"] if x["group"] == g}  # noqa: E731
+    assert top(a, 5) == top(b, 1) and top(a, 1) == top(b, 5)
+    assert formula.DRAFT not in formula.all_factors()
+    assert c.post("/api/analysis/members", json=body | {"draft_expr": "nope + 1"}).status_code == 400
+    assert c.post("/api/analysis/members", json=body | {"draft_expr": "draft + 1"}).status_code == 400
+
+
+def test_top_and_bottom_functions():
+    from backend.formula import FormulaError, evaluate, validate
+    df = pd.DataFrame({"date": ["a"] * 4 + ["b"] * 3, "ep": [1.0, 3, 3, np.nan, 5, 4, 9], "roe_ann": [1.0, 2, 3, 4, 5, 6, 7]})
+    assert evaluate("top(ep, 1)", df).fillna(-1).tolist() == [0, 1, 0, -1, 0, 0, 1]      # 按日期分别取；并列取靠前；缺失仍缺失
+    assert evaluate("bottom(ep, 2)", df).fillna(-1).tolist() == [1, 1, 0, -1, 1, 1, 0]
+    assert evaluate("where(top(roe_ann, 2), ep, 1 / 0)", df, by=None).dropna().tolist() == [4, 9]
+    for bad in ("top(ep, 0)", "top(ep, 2.5)", "top(ep, roe_ann)", "top(ep)"):
+        with pytest.raises(FormulaError):
+            validate(bad)
+
+
+def test_top_n_portfolio_uses_highest_scores(synth_db, monkeypatch):
+    from backend import analysis
+    codes = [f"c{i:02d}" for i in range(30)]
+    dates = U.signal_dates(synth_db["days"], "M")
+    base = {d: pd.DataFrame({"code": codes, "date": d, "name": codes, "industry": "A", "listed_days": 999, "is_st": 0, "close_hfq": 1.0,
+                             "float_mv": 1.0, "amount_20": 1.0, "ep": np.arange(30.0)}) for d in dates}
+    ret = pd.Series([0.0] * 20 + [0.01] * 5 + [0.02] * 5, index=codes)     # 分数最高的 5 只每期涨 2%，其次 5 只涨 1%
+    monkeypatch.setattr(U, "load_snapshots", lambda ds, cols: {d: base[d] for d in ds})
+    monkeypatch.setattr(analysis, "_forward_returns", lambda P, sig: {d: ret for d in sig[:-1]})
+    t = {x["n"]: x for x in analysis.analyze_factor(analysis.AnalysisParams(factor="ep", start=synth_db["days"][0]))["tops"]}
+    assert set(t) == {5, 10}                       # 只有 30 只候选，前 20 只没有意义
+    assert t[5]["annual"] == pytest.approx(1.02 ** 12 - 1, abs=1e-5) and t[10]["annual"] == pytest.approx(1.015 ** 12 - 1, abs=1e-5)
+    assert t[5]["turnover"] == 0 and t[5]["win"] == 1
+    # 最好一组自身的表现，单因子页与因子看板口径一致
+    p = analysis.AnalysisParams(factor="ep", start=synth_db["days"][0])
+    s = analysis.analyze_factor(p)["stats"]
+    assert s["top_max_drawdown"] == 0 and s["top_annual"] == pytest.approx((1 + 0.11 / 6) ** 12 - 1, abs=1e-5)   # 6 只：5×2% + 1×1%
+
+
+def test_extreme_values_keep_their_order():
+    """截断后不能并列：前几名必须是真正最大的。"""
+    x = pd.Series(np.r_[np.zeros(500) + np.arange(500) * 1e-3, np.arange(100, 0, -1) * 10.0])
+    z = U.winsor_z(x)
+    assert z.max() < 10 and z.nlargest(20).index.tolist() == x.nlargest(20).index.tolist()
+    snap = pd.DataFrame({"code": [f"c{i:03d}" for i in range(600)], "date": pd.Timestamp("2020-01-31").date(), "industry": "A",
+                         "listed_days": 999, "is_st": 0, "close_hfq": 1.0, "float_mv": 1.0, "amount_20": 1.0, "ep": x})
+    p = BacktestParams(factors=[FactorSpec("ep")], top_n=20)
+    assert score_cross_section(snap, p).code.head(3).tolist() == ["c500", "c501", "c502"]
+
+
+def test_scoreboard_top_n_matches_single_factor_page(synth_db, monkeypatch):
+    from backend import analysis
+    from backend.backtest.engine import round_trip_cost
+    codes = [f"c{i:02d}" for i in range(60)]
+    dates = U.signal_dates(synth_db["days"], "M")
+    rng = np.random.default_rng(5)
+    cols = [c for c in U.snapshot_columns(list(analysis.all_factors()))]
+    base = {}
+    for d in dates:
+        df = pd.DataFrame({c: rng.lognormal(0, 1, 60) for c in cols})
+        base[d] = df.assign(code=codes, date=d, name=codes, industry="A", listed_days=999, is_st=0, close_hfq=1.0)
+    P = dict(U.price_panel())
+    n = len(P["cal"])
+    P |= {"codes": codes, "cidx": {c: i for i, c in enumerate(codes)}, "close_ff": np.exp(np.cumsum(rng.normal(0, .01, (n, 60)), axis=0))}
+    monkeypatch.setattr(U, "price_panel", lambda: P)
+    monkeypatch.setattr(U, "load_snapshots", lambda ds, cs: {d: base[d] for d in ds})
+    for neutral in ([], ["size"]):
+        board = {r["factor"]: r for r in analysis.factor_scoreboard(synth_db["days"][0], None, neutralize=neutral)}
+        one = analysis.analyze_factor(analysis.AnalysisParams(factor="ep", start=synth_db["days"][0], neutralize=neutral))
+        t = next(x for x in one["tops"] if x["n"] == 20)
+        for k in ("net_annual", "annual", "max_drawdown", "turnover", "beat", "recent"):
+            assert board["ep"][k] == pytest.approx(t[k], abs=1e-6), (neutral, k)
+        assert board["ep"]["net_annual"] < board["ep"]["annual"] and round_trip_cost() == pytest.approx(0.003)

@@ -6,6 +6,10 @@ python -m backend.cli prices              # 仅增量更新行情
 python -m backend.cli financials --date 2024-12-31   # 下载指定报告期财报
 python -m backend.cli factors             # 仅重建因子表
 python -m backend.cli vix                 # 只更新恐慌指数（VIX / QVIX）并重算两个市场的情绪指数
+python -m backend.cli focus               # 更新创业板50、科创50 当前名单
+python -m backend.cli etl --scope zz500,cyb50,kc50,watch   # 只更新这些股票的行情
+python -m backend.cli hk                  # 港股：成分 + 行情 + 财报 + 因子（data/hk.duckdb），并重算 AH 溢价率
+python -m backend.cli ah                  # 只更新 A+H 公司的 H 股行情和 AH 溢价率
 python -m backend.cli st                  # 历史 ST 状态（baostock，较慢，建议每月一次）
 python -m backend.cli stinfo              # ST 看板：当前 ST 股的扣非、审计意见、公告标题
 python -m backend.cli dividends           # 分红送配（全部历史报告期）
@@ -40,13 +44,14 @@ def main(argv=None):
     e.add_argument("--limit", type=int)
     e.add_argument("--skip-financials", action="store_true")
     e.add_argument("--refresh-stocks", action="store_true", help="强制刷新股票列表/成分股")
-    e.add_argument("--scope", choices=["all", "core"], default="all", help="all 全 A 股(含退市) / core 当前 800 只")
+    scope_help = "只更新部分股票的行情，可用逗号组合：all core hs300 zz500 cyb50 kc50 ah watch"
+    e.add_argument("--scope", default="all", help=scope_help)
     e.add_argument("--with-st", action="store_true", help="同时更新历史 ST 与成分股（较慢）")
     sub.add_parser("stocks")
     sub.add_parser("index")
     pr = sub.add_parser("prices")
     pr.add_argument("--limit", type=int)
-    pr.add_argument("--scope", choices=["all", "core"], default="all")
+    pr.add_argument("--scope", default="all", help=scope_help)
     st = sub.add_parser("st")
     st.add_argument("--full", action="store_true")
     sub.add_parser("members")
@@ -58,8 +63,13 @@ def main(argv=None):
     fx.add_argument("--date", action="append", help="报告期 YYYY-MM-DD，可多次指定；不指定则补齐全部历史")
     sub.add_parser("saleexp")
     sub.add_parser("cb")
-    sub.add_parser("factors")
+    fa = sub.add_parser("factors")
+    fa.add_argument("--all", action="store_true", help="同时重建美股、港股的因子表（更新代码后新增了因子时用）")
     sub.add_parser("vix")
+    sub.add_parser("focus")
+    hk = sub.add_parser("hk")
+    hk.add_argument("--skip-financials", action="store_true")
+    sub.add_parser("ah")
     sub.add_parser("stinfo")
     us = sub.add_parser("us")
     us.add_argument("--skip-financials", action="store_true")
@@ -108,6 +118,20 @@ def main(argv=None):
         sync_st_info()
     elif a.cmd == "factors":
         build_all()
+        if a.all:
+            from backend.config import HK_DB_PATH, US_DB_PATH
+            from backend.factors.hk_build import build_hk
+            from backend.factors.us_build import build_us
+            from backend.market import use_market
+            for name, path, build in (("us", US_DB_PATH, build_us), ("hk", HK_DB_PATH, build_hk)):
+                if path.exists():
+                    with use_market(name):
+                        build()
+    elif a.cmd == "focus":
+        pipeline.sync_focus_members()
+    elif a.cmd in ("hk", "ah"):
+        from backend.etl.hk import sync_hk
+        sync_hk(ah_only=a.cmd == "ah", skip_financials=getattr(a, "skip_financials", False))
     elif a.cmd == "vix":
         refresh_vix()
 

@@ -1,10 +1,11 @@
-import { isUs } from '../lib/market'
+import { byMarket } from '../lib/market'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Loading, PageHeader, Segmented, cx } from '../components/ui'
 import { Chart, axisStyle } from '../components/Chart'
 import { DataTable } from '../components/DataTable'
 import { RiskPanel, type Risk } from '../components/RiskPanel'
+import { FILTER_EXAMPLES, FormulaExamples } from '../components/FormulaExamples'
 import { FactorSelect, FormulaInput, NeutralToggle, UniverseSelect } from '../components/FactorSelect'
 import { TimeRange, drawdown, sliceWindow, windowBounds, type Win } from '../components/TimeRange'
 import { api, type Row } from '../lib/api'
@@ -32,11 +33,15 @@ const TEMPLATES: { name: string; factors: FactorIn[] }[] = [
   { name: '质量成长', factors: [{ name: 'roe_ann', weight: 1, direction: 'high' }, { name: 'revenue_yoy', weight: 1, direction: 'high' }, { name: 'vol_60', weight: 0.5, direction: 'low' }] },
   { name: '小市值', factors: [{ name: 'float_mv', weight: 1, direction: 'low' }] },
   { name: '红利', factors: [{ name: 'dividend_yield', weight: 1, direction: 'high' }, { name: 'payout_ratio', weight: 0.5, direction: 'high' }, { name: 'vol_60', weight: 0.5, direction: 'low' }] },
+  ...(byMarket({ cn: true, hk: false, us: false }) ? [
+    { name: 'AH 低溢价+低波动', factors: [{ name: 'ah_premium', weight: 1, direction: 'low' as const }, { name: 'vol_60', weight: 1, direction: 'low' as const }] },
+    { name: '股息+低换手', factors: [{ name: 'dividend_yield', weight: 1, direction: 'high' as const }, { name: 'turnover_20', weight: 1, direction: 'low' as const }] },
+  ] : []),
   { name: '反转+低换手', factors: [{ name: 'mom_5', weight: 1, direction: 'low' }, { name: 'turnover_20', weight: 1, direction: 'low' }] },
 ]
 
-const BENCH_NAME = isUs ? '标普500' : '沪深300'
-const UNIV_SHORT: Record<string, string> = { all: isUs ? '标普+纳指' : '全A', spx: '标普500', ndx: '纳指100', hs800: '300+500', hs300: '300', zz500: '500', core: isUs ? '当前成分' : '当前800' }
+const BENCH_NAME = byMarket({ cn: '沪深300', hk: '恒生指数', us: '标普500' })
+const UNIV_SHORT: Record<string, string> = { all: byMarket({ cn: '全A', hk: '全部港股', us: '标普+纳指' }), cyb50: '创业板50', kc50: '科创50', ah: 'A+H', hkc: '港股通综合', hkc100: '港股通中国100', spx: '标普500', ndx: '纳指100', hs800: '300+500', hs300: '300', zz500: '500', core: byMarket({ cn: '当前800', hk: '当前成分', us: '当前成分' }) }
 
 interface CompareItem { run_id: string; name: string; params: Row; metrics: Record<string, any>; series: Result['series']; yearly: Result['yearly'] }
 
@@ -223,19 +228,22 @@ export default function Backtest() {
   const [sp] = useSearchParams()
   const pools = useFetch<Pool[]>('/api/pools')
   const history = useFetch<Row[]>('/api/backtests')
-  const [name, setName] = useState('价值+质量')
-  const [factors, setFactors] = useState<FactorIn[]>(TEMPLATES[0].factors)
+  const [name, setName] = useState(sp.get('factor') ? `${sp.get('factor')} 前${sp.get('top') ?? 20}` : '价值+质量')
+  const [factors, setFactors] = useState<FactorIn[]>(() => {
+    const f = sp.get('factor'), d = sp.get('direction')   // 从因子分析页带过来
+    return f ? [{ name: f, weight: 1, direction: d === 'low' ? 'low' : 'high' }] : TEMPLATES[0].factors
+  })
   const [poolId, setPoolId] = useState(sp.get('pool') ?? '')
-  const [topN, setTopN] = useState(30)
+  const [topN, setTopN] = useState(Math.min(200, Math.max(1, Number(sp.get('top')) || 20)))
   const [freq, setFreq] = useState<'M' | 'W' | 'Q'>('M')
-  const [universe, setUniverse] = useState('all')
+  const [universe, setUniverse] = useState(sp.get('universe') || 'all')
   const [neutral, setNeutral] = useState<string[]>([])
   const [expr, setExpr] = useState('')
-  const [minAmount, setMinAmount] = useState(0)
+  const [minAmount, setMinAmount] = useState(Number(sp.get('min_amount')) || 0)
   const [selected, setSelected] = useState<string[]>([])
   const [cmp, setCmp] = useState<CompareItem[] | null>(null)
   const [start, setStart] = useState('2015-01-01')
-  const [bench, setBench] = useState(isUs ? 'us.SPX' : 'sh.000300')
+  const [bench, setBench] = useState(byMarket({ cn: 'sh.000300', hk: 'hk.HSI', us: 'us.SPX' }))
   const [slip, setSlip] = useState(0.1)
   const [res, setRes] = useState<Result | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -326,6 +334,7 @@ export default function Backtest() {
               <Field label="过滤公式（可选，结果为真的股票入池）">
                 <FormulaInput value={expr} onChange={setExpr} placeholder="例如：(roe_ann > 8) and (dividend_yield > 2)" />
               </Field>
+                <FormulaExamples items={FILTER_EXAMPLES} onPick={e => setExpr(e.expr)} note="只想持有前 5 / 前 10 只，直接把「持仓数量 Top N」改成 5 或 10 即可；过滤公式用来先圈定候选范围。" />
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[12px] font-medium text-muted">因子中性化</span>
                 <NeutralToggle value={neutral} onChange={setNeutral} />

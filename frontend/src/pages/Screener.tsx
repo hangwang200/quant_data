@@ -1,8 +1,9 @@
-import { isUs } from '../lib/market'
+import { byMarket } from '../lib/market'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Badge, Button, Card, ErrorBox, Field, Loading, PageHeader } from '../components/ui'
 import { DataTable, type Col } from '../components/DataTable'
+import { FILTER_EXAMPLES, FormulaExamples } from '../components/FormulaExamples'
 import { FactorSelect, FormulaInput } from '../components/FactorSelect'
 import { api, type Row } from '../lib/api'
 import { useFetch } from '../lib/hooks'
@@ -68,7 +69,7 @@ export default function Screener() {
 
   return (
     <>
-      <PageHeader eyebrow="Screener" title="选股器" desc={`组合 ROE、PE、股息率、波动率、行业与自定义公式构建股票池（${isUs ? '标普500 + 纳斯达克100' : '全 A 股'}）；保存后可直接用于回测（每期按当时数据动态筛选）`} />
+      <PageHeader eyebrow="Screener" title="选股器" desc={`组合 ROE、PE、股息率、波动率、行业与自定义公式构建股票池（${byMarket({ cn: '全 A 股', hk: '港股通综合 + A+H', us: '标普500 + 纳斯达克100' })}）；保存后可直接用于回测（每期按当时数据动态筛选）`} />
       <div className="grid gap-4 xl:grid-cols-[380px_1fr]">
         <div className="space-y-4">
           <Card title="快速模板">
@@ -97,8 +98,9 @@ export default function Screener() {
               <p className="text-[11px] text-faint">单位：PE/PB 为倍数，其余为 %，成交额/市值为亿元</p>
             </div>
             <Field label="过滤公式（可选，与上面的条件同时满足）" className="mt-4">
-              <FormulaInput value={expr} onChange={setExpr} placeholder="例如：(roe_ann > 15) and (dividend_yield > 3)，或 rank(ep) > 0.8" />
+              <FormulaInput value={expr} onChange={setExpr} placeholder="例如：top(dividend_yield, 10)，或 (roe_ann > 15) and (dividend_yield > 3)" />
             </Field>
+            <div className="mt-1.5"><FormulaExamples items={FILTER_EXAMPLES} onPick={e => setExpr(e.expr)} note="“前几只”在全市场里取，再和上面的筛选条件求交集；要正好几只，请先清空上面的条件。" /></div>
             <Field label="行业（可多选，不选为全部）" className="mt-4">
               <select className="field" value="" onChange={e => e.target.value && setInds(x => (x.includes(e.target.value) ? x : [...x, e.target.value]))}>
                 <option value="">添加行业…</option>

@@ -60,7 +60,15 @@ class BacktestParams:
 def _stamp(d: dt.date) -> float:
     if market.current() == "us":  # 美股无印花税
         return 0.0
+    if market.current() == "hk":  # 港股印花税买卖双向收取，这里按卖出一次性计 2 倍
+        return 0.002 if d >= dt.date(2023, 11, 17) or d < dt.date(2021, 8, 1) else 0.0026
     return 0.0005 if d >= STAMP_CUT else 0.001
+
+
+def round_trip_cost() -> float:
+    """换一只股票（卖旧买新）的大致成本，与回测默认设置一致：双边佣金和滑点 + 当前印花税。"""
+    commission = 0.00025 if market.current() == "cn" else 0.0
+    return 2 * (commission + 0.001) + _stamp(dt.date.today())
 
 
 def score_cross_section(snap: pd.DataFrame, p: BacktestParams, d: dt.date | None = None) -> pd.DataFrame:
@@ -75,7 +83,7 @@ def score_cross_section(snap: pd.DataFrame, p: BacktestParams, d: dt.date | None
     if df.empty:
         return df.assign(score=pd.Series(dtype=float))
     score = U.composite_score(df, [(f.name, f.weight, f.direction) for f in p.factors], p.neutralize)
-    return df.assign(score=score).sort_values("score", ascending=False)
+    return df.assign(score=score).sort_values("score", ascending=False, kind="stable")
 
 
 def run_backtest(p: BacktestParams, trace: dict | None = None) -> dict:

@@ -31,5 +31,5 @@ export function trendClass(v: unknown): string {
 }
 
 export function shortCode(code: string): string {
-  return code?.replace(/^(sh|sz|bj)\./, '') // 美股代码本身可能带点，如 BRK.B
+  return code?.replace(/^(sh|sz|bj|hk)\./, '') // 美股代码本身可能带点，如 BRK.B
 }

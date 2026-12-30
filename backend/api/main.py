@@ -21,7 +21,7 @@ from backend.config import BENCHMARKS, ROOT
 from backend.db.conn import connect, query_df
 from backend.factors.build import FACTORS
 from backend import screener
-from backend.formula import FormulaError, all_factors
+from backend.formula import EXTRA_FIELDS, FormulaError, all_factors
 from backend.market import VIX_CODE, MarketMiddleware, current, market_of, use_market
 from backend.api.user import router as user_router
 
@@ -95,7 +95,8 @@ def meta():
         from backend.backtest.universe import NEUTRALIZE, UNIVERSES
         us = current() == "us"
         from backend.backtest.universe import HK_UNIVERSES, US_UNIVERSES
-        info = {"market": current(), "etl": records(etl), "factors": all_factors(), "benchmarks": _benchmarks(),
+        # fields：公式里能直接用的原始字段（收盘价、涨跌幅等），供公式编辑器的自动补全
+        info = {"market": current(), "etl": records(etl), "factors": all_factors(), "fields": EXTRA_FIELDS, "benchmarks": _benchmarks(),
                 "universes": {"us": US_UNIVERSES, "hk": HK_UNIVERSES}.get(current(), UNIVERSES), "neutralize": NEUTRALIZE}
         if "factor_daily" in tables:
             r = con.execute("SELECT min(date), max(date), count(DISTINCT code) FROM factor_daily").fetchone()
@@ -448,13 +449,27 @@ class Rule(BaseModel):
     max: float | None = None
 
 
+class OrderKey(BaseModel):
+    field: str
+    desc: bool | None = None   # 空 = 按因子"好的方向"（越高越好降序，越低越好升序）
+
+
+class Weight(BaseModel):
+    field: str
+    weight: float = Field(ge=0, le=100)
+    desc: bool = True   # True = 越高越好
+
+
 class ScreenReq(BaseModel):
     rules: list[Rule] = []
     industries: list[str] = []
     exclude_st: bool = True
-    sort: str | None = "roe_ann"
+    sort: str | None = "roe_ann"   # 旧接口：order 为空时才用
     desc: bool = True
     expr: str | None = None
+    order: list[OrderKey] = Field(default_factory=list, max_length=5)
+    limit: int | None = Field(None, ge=1, le=500)
+    weights: list[Weight] = Field(default_factory=list, max_length=8)   # 综合分打分，排序字段 "_score"
 
 
 @app.post("/api/screener")
@@ -462,10 +477,14 @@ class ScreenReq(BaseModel):
 def run_screener(req: ScreenReq):
     try:
         df = screener.screen([r.model_dump() for r in req.rules], req.industries, req.exclude_st,
-                             sort=req.sort, desc=req.desc, expr=req.expr or None)
+                             sort=req.sort, desc=req.desc, expr=req.expr or None,
+                             order=[o.model_dump() for o in req.order] or None,
+                             weights=[w.model_dump() for w in req.weights] or None)
+        score = screener.score_expr([w.model_dump() for w in req.weights]) if req.weights else None
     except (ValueError, FormulaError) as e:
         raise HTTPException(400, str(e))
-    return {"date": str(_latest()), "count": len(df), "rows": records(df.head(500))}
+    shown = df.head(req.limit or 500)
+    return {"date": str(_latest()), "count": len(df), "shown": len(shown), "rows": records(shown), "score_expr": score}
 
 
 class PoolReq(BaseModel):
@@ -474,6 +493,9 @@ class PoolReq(BaseModel):
     industries: list[str] = []
     exclude_st: bool = True
     expr: str | None = None
+    order: list[OrderKey] = Field(default_factory=list, max_length=5)   # 排序和前 N 只只用于选股看板，回测不读
+    limit: int | None = Field(None, ge=1, le=500)
+    weights: list[Weight] = Field(default_factory=list, max_length=8)   # 综合分权重，只用于选股看板
 
 
 @app.get("/api/pools")
@@ -489,7 +511,8 @@ def list_pools():
 def save_pool(req: PoolReq):
     pid = uuid.uuid4().hex[:8]
     body = {"rules": [r.model_dump() for r in req.rules], "industries": req.industries, "exclude_st": req.exclude_st,
-            "expr": req.expr or None}
+            "expr": req.expr or None, "order": [o.model_dump() for o in req.order], "limit": req.limit,
+            "weights": [w.model_dump() for w in req.weights]}
     with connect(read_only=False) as con:
         con.execute("INSERT INTO stock_pool (pool_id, name, rules) VALUES (?, ?, ?)", [pid, req.name, json.dumps(body)])
     return {"pool_id": pid}
@@ -727,7 +750,7 @@ def financial_liquidity(report_date: dt.date | None = None, sector: str | None =
 @app.get("/api/st/board")
 @fast_json
 def st_board_view():
-    """当前 ST 股：警示等级、摘帽条件、连续改善、历史摘帽概率。仅 A 股。"""
+    """当前 ST 股：警示等级、摘帽条件、连续改善、公告与质押。仅 A 股。"""
     from backend import st_board
     if current() != "cn":
         raise HTTPException(400, "ST 看板只适用于 A 股")

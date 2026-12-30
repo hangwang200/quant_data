@@ -69,16 +69,65 @@ def snapshot(date=None, with_custom: bool = True) -> pd.DataFrame:
     return df
 
 
+SCORE = "_score"
+
+
+def score_expr(weights: list[dict]) -> str:
+    """权重 [{field, weight, desc}] -> 综合分公式。各指标先取全市场百分位排名（desc=True 越高越好，
+    否则取负号让越低越好的排名高），缺值记 0，再按权重加权，归一到 0–100。"""
+    from backend.formula import all_factors
+
+    known = all_factors()
+    parts, total = [], 0.0
+    for w in weights:
+        f, v = w.get("field"), float(w.get("weight") or 0)
+        if f not in known:
+            raise ValueError(f"未知打分字段: {f}")
+        if v <= 0:
+            continue
+        x = f if w.get("desc", True) else f"-{f}"
+        parts.append(f"{v:g} * fillna(rank({x}), 0)")
+        total += v
+    if not parts:
+        raise ValueError("打分权重需要大于 0")
+    return f"({' + '.join(parts)}) * 100 / {total:g}"
+
+
 def screen(rules: list[dict], industries: list[str] | None = None, exclude_st: bool = True,
-           date=None, sort: str | None = None, desc: bool = True, expr: str | None = None) -> pd.DataFrame:
-    from backend.formula import evaluate
+           date=None, sort: str | None = None, desc: bool = True, expr: str | None = None,
+           order: list[dict] | None = None, weights: list[dict] | None = None) -> pd.DataFrame:
+    """WHERE = 规则 + 行业 + 过滤公式；ORDER BY = order（多个键依次排序，desc 为空时按因子"好的方向"）。
+    weights 给出时先在全市场（剔除 ST 后、过滤前）算综合分列 _score，排序里可用 "_score"。"""
+    from backend.formula import all_factors, evaluate
 
     df = snapshot(date)
     if exclude_st:
         df = df[df.is_st != 1]
+    if weights:
+        # 在过滤前算：排名相对全市场，不随过滤条件变化
+        df = df.assign(**{SCORE: evaluate(score_expr(weights), df, by=None)})
     df = apply_rules(df, rules, industries)
     if expr:
         df = df[evaluate(expr, df, by=None).fillna(0) != 0]
-    if sort and sort in df.columns:
+    if order:
+        known = all_factors()
+        keys, asc = [], []
+        for o in order:
+            f = o.get("field")
+            if f == SCORE and SCORE in df.columns:
+                if f not in keys:
+                    keys.append(f)
+                    asc.append(o.get("desc") is False)
+                continue
+            if f not in known or f not in df.columns:
+                raise ValueError(f"未知排序字段: {f}")
+            if f in keys:
+                continue
+            d = o.get("desc")
+            keys.append(f)
+            asc.append(not (d if d is not None else known[f].get("better") != "low"))
+        # 空值排最后；同值按代码，保证每次顺序一致
+        df = df.sort_values(keys + ["code"], ascending=asc + [True], na_position="last", kind="mergesort")
+    elif sort and sort in df.columns:
         df = df.sort_values(sort, ascending=not desc, na_position="last")
     return df

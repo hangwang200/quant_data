@@ -1,9 +1,5 @@
-"""ST 看板：警示等级、摘帽条件清单、连续改善、历史摘帽概率。仅 A 股。
-
-历史样本：2015 年起每年 11 月 20 日（或之前最近交易日）处于 ST 的股票，用当时已公告的财报做特征，
-观察一年后是否"仍在交易且已不是 ST"（记为摘帽）。用逻辑回归估计当前 ST 股的摘帽概率，
-校准表按年份向前滚动检验（只用更早年份训练）。
-局限：退市规则 2024 年大改，历史样本多数在旧规则下；历史上无法区分 ST 与 *ST；概率不代表收益。
+"""ST 看板：当前 ST 股的警示等级、摘帽条件清单、连续改善、公告与质押。仅 A 股。
+筛选和排序在前端做（一共不到 200 只）。
 
 摘帽条件按财务类指标判断（沪深现行规则的简化版）：利润总额/净利润/扣非孰低为负且营业收入低于门槛
 （主板 3 亿，创业板、科创板 1 亿）、净资产为负、审计意见为保留/无法表示/否定（带强调事项段的无保留意见只作提示）。营业收入未扣除与主业无关部分。
@@ -21,14 +17,13 @@ from backend import st_text
 from backend.db.conn import data_version, query_df
 from backend.fin_deciles import sector_of
 
-FEATURES = ["bps_pos", "ytd_profit", "annual_profit", "revenue_ok", "profit_up", "ocf_pos",
-            "streak", "log_price", "log_mv", "st_years"]
 FLAT = 0.05      # 单季利润同比降幅在 5% 以内视为持平
 ROE_FLAT = 0.5   # ROE 同比下降 0.5 个百分点以内视为持平
 EVENTS = {
     "摘帽进展": r"撤销.{0,12}风险警示",
     "重整": r"重整",
-    "立案处罚": r"立案|行政处罚|事先告知",
+    # 只认监管立案和行政处罚；民事诉讼"受理立案"、税务处罚不算
+    "立案处罚": r"立案(告知书|调查)|(?<!税务)行政处罚|处罚事先告知",
     "终止上市风险": r"终止上市",
     "资金占用担保": r"(?<!非经营性)资金占用(?!及其他|情况)|违规担保",
     "业绩预告": r"业绩预告",
@@ -97,9 +92,6 @@ def _fin_features(code: str, fin: pd.DataFrame) -> dict:
         "annual_year": None if a is None else int(a.report_date.year),
         "annual_np": np.nan if a is None else a.net_profit, "annual_revenue": np.nan if a is None else a.revenue,
         "annual_total_profit": np.nan if a is None else a.total_profit,
-        "bps_pos": float(last.bps > 0), "ytd_profit": float(last.net_profit > 0),
-        "annual_profit": float(a is not None and a.net_profit > 0), "revenue_ok": float(est >= threshold(code)),
-        "profit_up": float(last.net_profit_yoy >= 0), "ocf_pos": float(last.ocf_ps > 0),
     }
 
 
@@ -143,100 +135,15 @@ def features(dates: list[dt.date]) -> pd.DataFrame:
         prior = clean.get(r.code, np.array([], dtype="datetime64[ns]"))
         i = np.searchsorted(prior, d.to_datetime64())
         since = pd.Timestamp(prior[i - 1]) if i else None
-        years = (d - since).days / 365 if since is not None else 5.0
         rows.append({
             "code": r.code, "date": d.date(), "name": r.name, "industry": r.industry, "close": r.close,
             "close_hfq": r.close_hfq, "float_mv": r.float_mv, "pe_ttm": r.pe_ttm, "pb": r.pb,
             **_fin_features(r.code, fin), **s,
-            "st_since": None if since is None else str(since.date()), "st_years": min(years, 5.0),
-            "streak": min(s["profit_streak"], 4) / 4,
-            "log_price": np.log(max(r.close, 0.1)),
-            "log_mv": np.log(max(r.float_mv, 0.1)) if pd.notna(r.float_mv) else np.log(20),
+            # 行情起点之前就已是 ST 的，戴帽年数未知
+            "st_since": None if since is None else str(since.date()),
+            "st_years": None if since is None else (d - since).days / 365,
         })
     return pd.DataFrame(rows)
-
-
-# ---------------- 历史样本与模型 ----------------
-def fit_logit(X: np.ndarray, y: np.ndarray, l2: float = 1.0, iters: int = 50) -> tuple:
-    """L2 逻辑回归（牛顿法），特征内部标准化。返回 (均值, 标准差, 系数)。"""
-    mu, sd = X.mean(0), X.std(0)
-    sd[sd == 0] = 1
-    Z = np.column_stack([np.ones(len(X)), (X - mu) / sd])
-    w = np.zeros(Z.shape[1])
-    pen = np.eye(len(w)) * l2
-    pen[0, 0] = 0
-    for _ in range(iters):
-        p = 1 / (1 + np.exp(-Z @ w))
-        step = np.linalg.solve((Z * (p * (1 - p))[:, None]).T @ Z + pen, Z.T @ (y - p) - pen @ w)
-        w += step
-        if np.abs(step).max() < 1e-8:
-            break
-    return mu, sd, w
-
-
-def predict(model: tuple, X: np.ndarray) -> np.ndarray:
-    mu, sd, w = model
-    return 1 / (1 + np.exp(-(w[0] + (X - mu) / sd @ w[1:])))
-
-
-def history() -> pd.DataFrame:
-    """每年 11 月 20 日的 ST 样本及一年后结果。只含已走满一年的年份。"""
-    cal = pd.to_datetime(query_df("SELECT DISTINCT date FROM index_daily WHERE code = 'sh.000300'").date)
-    last = cal.max()
-
-    def on_or_before(d):
-        return cal[cal <= pd.Timestamp(d)].max().date()
-
-    pairs = {on_or_before(f"{y}-11-20"): on_or_before(f"{y + 1}-11-20")
-             for y in range(2015, last.year) if pd.Timestamp(f"{y + 1}-11-20") <= last}
-    f = features(list(pairs))
-    ends = query_df("SELECT code, date, is_st, close_hfq FROM factor_daily WHERE date IN (SELECT unnest(?::DATE[]))",
-                    [list(pairs.values())])
-    ends["date"] = pd.to_datetime(ends.date).dt.date
-    f["end"] = f.date.map(pairs)
-    m = f.merge(ends.rename(columns={"date": "end", "close_hfq": "end_hfq"}), on=["code", "end"], how="left")
-    info = query_df("SELECT code, out_date FROM stock_basic")
-    out_date = dict(zip(info.code, pd.to_datetime(info.out_date)))
-    m["removed"] = (m.is_st == 0).astype(float)
-    m["delisted"] = [float(pd.isna(e) and pd.notna(out_date.get(c)) and out_date[c] <= pd.Timestamp(d))
-                     for c, d, e in zip(m.code, m.end, m.end_hfq)]
-    # 一年后无行情（退市或长期停牌）：按最后一个收盘价计算收益
-    lastpx = query_df("""SELECT p.code, p.date AS end, arg_max(f.close_hfq, f.date) AS last_hfq
-                         FROM (SELECT unnest(?::VARCHAR[]) AS code, unnest(?::DATE[]) AS date) p
-                         JOIN factor_daily f ON f.code = p.code AND f.date <= p.date GROUP BY 1, 2""",
-                      [m.code.tolist(), m.end.tolist()])
-    lastpx["end"] = pd.to_datetime(lastpx.end).dt.date
-    m = m.merge(lastpx, on=["code", "end"], how="left")
-    m["ret"] = (m.end_hfq.fillna(m.last_hfq) / m.close_hfq - 1) * 100
-    return m
-
-
-BINS = [(0.0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 1.01)]
-
-
-def calibration(h: pd.DataFrame, first_test: int = 2019) -> list[dict]:
-    """滚动样本外：每年只用更早年份训练，按预测概率分档统计实际结果。"""
-    h = h.assign(year=[d.year for d in h.date])
-    parts = []
-    for y in sorted(h.year.unique()):
-        train, test = h[h.year < y], h[h.year == y]
-        if y < first_test or len(train) < 100:
-            continue
-        model = fit_logit(train[FEATURES].values.astype(float), train.removed.values)
-        parts.append(test.assign(p=predict(model, test[FEATURES].values.astype(float))))
-    if not parts:
-        return []
-    t = pd.concat(parts)
-    out = []
-    for lo, hi in BINS:
-        g = t[(t.p >= lo) & (t.p < hi)]
-        if len(g) == 0:
-            continue
-        out.append({"bin": f"{int(lo * 100)}–{min(int(hi * 100), 100)}%", "n": len(g),
-                    "removed": float(g.removed.mean() * 100), "delisted": float(g.delisted.mean() * 100),
-                    "ret_median": float(g.ret.median()), "ret_mean": float(g.ret.mean()),
-                    "loss_half": float((g.ret < -50).mean() * 100)})
-    return out
 
 
 # ---------------- 当前看板 ----------------
@@ -322,10 +229,7 @@ def checklist(r: dict, fin: dict, forecast: dict | None = None) -> list[dict]:
     op = ann.get("opinion")
     items.append({"label": "上年审计意见为无保留", "ok": (not _nonstandard(op)) if isinstance(op, str) else None,
                   "detail": op if isinstance(op, str) else "未同步"})
-    items.append({"label": "股价远离面值退市线（≥1.5 元）", "ok": bool(r["close"] >= 1.5), "detail": f"{r['close']:.2f} 元"})
-    bad = [t for t in ("立案处罚", "终止上市风险", "资金占用担保") if t in r["tags"]]
-    items.append({"label": "近一年无立案、终止上市、占用类公告", "ok": (not bad) if r["has_notice"] else None,
-                  "detail": "、".join(bad) if bad else ("无" if r["has_notice"] else "未同步")})
+    # 只保留财务类条件。股价、市值属交易类退市，立案处罚、资金占用属公告信息，都只在页面展示
     return items
 
 
@@ -366,19 +270,15 @@ _cache: dict = {}
 
 def board() -> dict:
     # 只看用到的表：保存回测、刷新资产负债表等无关写入不触发重算
-    base = data_version("factor_daily", "financial_report", "st_hist_fin", "stock_basic")
-    stamp = base + data_version("st_fin", "st_notice", "st_forecast", "st_pledge", "st_text")
+    # 含当天日期：「近一年」随日子往后移
+    stamp = (str(dt.date.today()),) + data_version("factor_daily", "financial_report", "st_hist_fin") + data_version(
+        "st_fin", "st_notice", "st_forecast", "st_pledge", "st_text")
     if _cache.get("stamp") == stamp:
         return _cache["data"]
     latest = pd.to_datetime(query_df("SELECT max(date) d FROM factor_daily").d.iloc[0]).date()
     cur = features([latest])
     if cur.empty:
         raise ValueError("最新交易日没有 ST 股票数据")
-    if _cache.get("hist_key") != base:
-        h = history()
-        _cache.update(hist_key=base, model=fit_logit(h[FEATURES].values.astype(float), h.removed.values),
-                      calib=calibration(h), n_hist=len(h), base_rate=float(h.removed.mean() * 100))
-    cur["prob"] = predict(_cache["model"], cur[FEATURES].values.astype(float)) * 100
 
     fin = query_df("SELECT * FROM st_fin")
     fin["report_date"] = pd.to_datetime(fin.report_date).dt.date
@@ -408,12 +308,19 @@ def board() -> dict:
     for x in tx.to_dict("records"):
         texts.setdefault(x["code"], {})[x["kind"]] = {k: x[k] for k in ("art_code", "notice_date", "title", "excerpt")}
 
+    year_ago = str(dt.date.today() - dt.timedelta(days=365))
     rows = []
     for r in cur.to_dict("records"):
         g = notices.get(r["code"])
+        # 公告表会逐日累积，只看近一年（公告日期距今不超过 365 天）
         tagged = [] if g is None else [
             {"date": d, "title": t, "art_code": a, "tags": event_tags(t)}
-            for d, t, a in zip(g.notice_date, g.title, g.art_code) if event_tags(t)]
+            for d, t, a in zip(g.notice_date, g.title, g.art_code) if event_tags(t) and d > year_ago]
+        # 每类事件最近一次公告的日期（tagged 已按日期倒序）
+        r["last_event"] = {}
+        for n in tagged:
+            for t in n["tags"]:
+                r["last_event"].setdefault(t, n["date"])
         r["tags"] = sorted({t for n in tagged for t in n["tags"]}, key=list(EVENTS).index)
         r["notices"] = tagged[:25]
         r["has_notice"] = g is not None
@@ -435,8 +342,8 @@ def board() -> dict:
         r["restructure"] = None if g is None else st_text.restructure_stage(list(zip(g.notice_date, g.title)))
         r["sector"] = sector_of(r["industry"])
         rows.append(r)
-    rows.sort(key=lambda r: -r["prob"])
-    drop = set(FEATURES) - {"bps", "st_years"} | {"close_hfq", "date"}
+    rows.sort(key=lambda r: (-r["level"], r["code"]))
+    drop = {"close_hfq", "date"}
     for r in rows:
         for k in drop:
             r.pop(k, None)
@@ -446,7 +353,6 @@ def board() -> dict:
             elif isinstance(v, dt.date):
                 r[k] = str(v)
     synced = query_df("SELECT updated_at FROM etl_log WHERE task = 'st_info'")
-    data = {"date": str(latest), "rows": rows, "calibration": _cache["calib"], "n_history": _cache["n_hist"],
-            "base_rate": _cache["base_rate"], "synced_at": str(synced.updated_at.iloc[0])[:16] if len(synced) else None}
+    data = {"date": str(latest), "rows": rows, "synced_at": str(synced.updated_at.iloc[0])[:16] if len(synced) else None}
     _cache.update(stamp=stamp, data=data)
     return data

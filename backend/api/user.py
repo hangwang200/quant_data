@@ -40,6 +40,24 @@ def watch_board_view(years: int = Query(5, ge=1, le=15)):
     return watch_board.board(years)
 
 
+@router.get("/api/watch/risk")
+def watch_risk():
+    """关注公司的风险警示（仅 A 股）。"""
+    if current() != "cn":
+        return {"date": None, "rows": [], "cats": [], "fetched": {}, "unsupported": True}
+    from backend import risk_alerts
+    return risk_alerts.board()
+
+
+@router.post("/api/watch/risk/refresh")
+def watch_risk_refresh():
+    """拉取关注公司的近期公告、质押比例、审计意见（关注几十家约半分钟）。"""
+    if current() != "cn":
+        return {"errors": []}
+    from backend import risk_alerts
+    return risk_alerts.refresh()
+
+
 @router.put("/api/watch/{code}")
 def watch_save(code: str, req: WatchReq):
     """加关注 / 修改。只更新请求里出现的字段；手动分传 null 表示恢复自动分。"""

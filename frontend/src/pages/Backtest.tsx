@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Loading, PageHeader, Segmented, cx } from '../components/ui'
 import { Chart, axisStyle } from '../components/Chart'
 import { DataTable } from '../components/DataTable'
-import { RiskPanel, type Risk } from '../components/RiskPanel'
+import type { Risk } from '../components/RiskPanel'
 import { FILTER_EXAMPLES, FormulaExamples } from '../components/FormulaExamples'
 import { FactorSelect, FormulaInput, NeutralToggle, UniverseSelect } from '../components/FactorSelect'
 import { TimeRange, drawdown, sliceWindow, windowBounds, type Win } from '../components/TimeRange'
@@ -131,7 +131,6 @@ function Results({ r }: { r: Result }) {
   const nav = useNavigate()
   const m = r.metrics
   const [win, setWin] = useState<Win>({ preset: 'ALL' })
-  const [tab, setTab] = useState<'perf' | 'risk'>('perf')
   const w = sliceWindow(r.series.dates, { nav: r.series.nav, bench: r.series.bench }, win, ['nav', 'bench'])
   const dd = drawdown(w.series.nav)
   const last = r.series.dates[r.series.dates.length - 1] ?? ''
@@ -145,8 +144,7 @@ function Results({ r }: { r: Result }) {
   const maxAbs = Math.max(5, ...heat.map(h => Math.abs((h[2] as number) ?? 0)))
   return (
     <div className="space-y-4">
-      <Segmented value={tab} onChange={setTab} options={[{ value: 'perf', label: '绩效' }, { value: 'risk', label: '风险' }]} />
-      {tab === 'risk' ? <RiskPanel key={r.run_id} risk={r.risk} runId={r.run_id} params={r.params} /> : <>
+      <>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <MetricCard label="年化收益" value={ratio(m.annual_return, 2, true)} cls={trendClass(m.annual_return)} sub={`基准 ${ratio(m.bench_annual_return, 2, true)}`} />
         <MetricCard label="年化超额" value={ratio(m.excess_annual, 2, true)} cls={trendClass(m.excess_annual)} sub={`信息比率 ${fmt(m.info_ratio)}`} />
@@ -218,7 +216,7 @@ function Results({ r }: { r: Result }) {
           ))}
         </div>
       </Card>
-      </>}
+      </>
     </div>
   )
 }

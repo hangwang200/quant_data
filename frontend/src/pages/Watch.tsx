@@ -5,6 +5,7 @@ import { Badge, Button, Card, Empty, ErrorBox, Loading, PageHeader, Segmented, c
 import { Chart, axisStyle } from '../components/Chart'
 import { DataTable, type Col } from '../components/DataTable'
 import { StockSearch } from '../components/StockSearch'
+import { RiskAlerts } from '../components/RiskAlerts'
 import { NotesPanel, type Note } from '../components/Notes'
 import { TagEditor, removeWatch, saveWatch, type WatchItem } from '../components/WatchControls'
 import { useFetch, useStored } from '../lib/hooks'
@@ -237,6 +238,7 @@ export default function Watch() {
         <Card><Empty text="还没有关注的公司。用右上角搜索添加，或在选股器、个股看板里点 ☆。" /></Card>
       ) : (
         <>
+          <RiskAlerts watchKey={data.rows.map(r => r.code).join(',')} />
           <div className="card mb-4 flex flex-wrap items-center gap-x-5 gap-y-2.5 px-5 py-3 text-[12px] text-muted">
             <div className="flex items-center gap-2">估值指标<Segmented value={metric} onChange={setMetric} options={[{ value: 'pe_ttm', label: 'PE' }, { value: 'pb', label: 'PB' }]} /></div>
             <div className="flex items-center gap-2">对比范围<Segmented value={basis} onChange={setBasis} options={[{ value: 'self', label: '自身历史' }, { value: 'market', label: '全市场' }]} /></div>

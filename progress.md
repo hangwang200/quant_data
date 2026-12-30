@@ -8,7 +8,7 @@
 
 - **进行中**：关注看板、公司笔记、估值通道和财报筛选已完成，已提交到本地分支 `watchlist-notes`，未推送。可转债看板（`cli cb`、页面、回测）和销售费用率提交后的改动在 `shiman` 工作区；可转债部分未提交。ST 公告摘录抓到 53/186，待续抓。
 - **下一步**：
-  0. 2026-12-30 已推送到 GitHub `origin/shiman`；之后改了：股票池改存 user.db、删除 `RiskPanel.tsx`（是否提交待用户说）。
+  0. 2026-12-30 全部已推送到 GitHub `origin/shiman`（最新 ad5d2c2：股票池改存 user.db、删除 `RiskPanel.tsx`），工作区干净。未开 PR、未合并到 main；本地分支 `watchlist-notes` 未推送。
   1. 隔几小时续抓摘录：`/opt/miniconda3/bin/python -c "from backend.etl import st_info as S; S.sync_texts(S.current_st_codes())"`（已摘录的跳过），抽查资金占用、重整投资人两类。
   2. 刷新 A 股股票列表和历史 ST/成分股（停在 2026-11-20/21）：`python -m backend.cli etl --refresh-stocks --with-st`。
   3. 待用户确认：因子分析/诊断结果落盘、股票池/公式/回测移到 `user.db`、ST 和可转债看板的缓存改为只看相关数据是否更新。
@@ -60,7 +60,7 @@
 
 **未验证**：选股器页面在浏览器里载入、保存池子没点过（接口和测试已覆盖）。
 
-**下一步**：见「当前状态」。
+**下一步**：见「当前状态」。已提交并推送到 `origin/shiman`（ad5d2c2）。
 
 ### 2026-12-30 · 公式编辑器换成 Lexical，加因子 + 函数自动补全
 

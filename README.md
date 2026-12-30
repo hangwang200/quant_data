@@ -132,7 +132,8 @@ Windows 下 DuckDB 打开文件时会加独占锁，否则上传会报 `Permissi
 ## 关注看板与公司笔记
 
 A 股、美股各自显示，数据都存在 `data/user.db`（SQLite，不进 Git）。它与行情库分开，重建或下载行情库不会影响它；
-**`hf_data.py` 不会上传这个文件，换机器时需自行复制。**
+**`hf_data.py` 不会上传这个文件，换机器时需自行复制。** 选股器保存的条件（股票池）也存在这里；
+旧版存在行情库 `stock_pool` 表里的，首次打开选股器时会自动导入一次。
 
 - **关注**：在个股看板、选股器或关注看板里添加，可自定义标签。
 - **风险警示**（仅 A 股）：关注看板顶部按 ST 与退市、财务恶化、股价与估值、公告与质押四类检测，分高 / 中 / 低三级；
@@ -167,7 +168,7 @@ backend/
   analysis.py   因子分析（IC/IR、分层、相关性、看板）
   formula.py    公式因子（安全表达式解析与截面求值）
   screener.py   选股规则
-  user_store.py 关注列表与笔记的存取（data/user.db）；watch_board.py 四象限打分与笔记检索
+  user_store.py 关注列表、笔记、选股器保存的条件的存取（data/user.db）；watch_board.py 四象限打分与笔记检索
   api/main.py   FastAPI；api/user.py 关注与笔记接口
   cli.py        命令行
 scripts/

@@ -119,3 +119,25 @@ def test_notes_search_and_edit(client):
     assert find(code="sh.600002") == ["sh.600002"]
     assert client.delete(f"/api/notes/{a['id']}").status_code == 200
     assert client.delete(f"/api/notes/{a['id']}").status_code == 404
+
+
+def test_pools_live_in_user_db_and_migrate_once(client, synth_db):
+    from backend.db.conn import connect
+    # 旧版存在行情库里的股票池：首次访问时导入一次
+    with connect(read_only=False) as con:
+        con.execute("DELETE FROM stock_pool")
+        con.execute("INSERT INTO stock_pool (pool_id, name, rules) VALUES ('old1', '旧池', ?)",
+                    ['{"rules": [], "industries": ["B"], "exclude_st": true}'])
+    pools = client.get("/api/pools").json()
+    assert [p["name"] for p in pools] == ["旧池"] and pools[0]["rules"]["industries"] == ["B"]
+
+    pid = client.post("/api/pools", json={"name": "新池", "rules": [{"field": "roe_ann", "min": 5, "max": None}],
+                                          "order": [{"field": "pe_ttm", "desc": False}], "limit": 20}).json()["pool_id"]
+    p = user_store.get_pool(pid)
+    assert p["market"] == "cn" and p["rules"]["limit"] == 20
+    # 删掉旧池后，即使行情库里还有它（比如重新下载了行情库），也不会再导入
+    client.delete("/api/pools/old1")
+    assert [x["name"] for x in client.get("/api/pools").json()] == ["新池"]
+    # 回测按 pool_id 读 user.db 里的规则
+    from backend.api.main import _pool_filters
+    assert _pool_filters(pid, [], [], None)[0] == [{"field": "roe_ann", "min": 5, "max": None}]

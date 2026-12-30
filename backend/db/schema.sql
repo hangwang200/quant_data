@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS financial_report (
     PRIMARY KEY (code, report_date)
 );
 
+-- 旧版的股票池，已改存 data/user.db（见 backend/user_store.py）；保留表结构只为首次导入旧数据
 CREATE TABLE IF NOT EXISTS stock_pool (
     pool_id    VARCHAR PRIMARY KEY,
     name       VARCHAR,

@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from backend.config import BENCHMARKS, ROOT
 from backend.db.conn import connect, query_df
 from backend.factors.build import FACTORS
-from backend import screener
+from backend import screener, user_store
 from backend.formula import EXTRA_FIELDS, FormulaError, all_factors
 from backend.market import VIX_CODE, MarketMiddleware, current, market_of, use_market
 from backend.api.user import router as user_router
@@ -498,13 +498,20 @@ class PoolReq(BaseModel):
     weights: list[Weight] = Field(default_factory=list, max_length=8)   # 综合分权重，只用于选股看板
 
 
+def _pools_migrated():
+    """股票池改存 user.db：首次访问时把当前市场行情库里旧的 stock_pool 导入一次。"""
+    def old():
+        try:
+            return query_df("SELECT pool_id, name, rules, created_at FROM stock_pool").to_dict("records")
+        except Exception:  # noqa: BLE001 — 旧库没有这张表
+            return []
+    user_store.import_pools_once(current(), old)
+
+
 @app.get("/api/pools")
 def list_pools():
-    df = query_df("SELECT pool_id, name, rules, created_at FROM stock_pool ORDER BY created_at DESC")
-    out = records(df)
-    for r in out:
-        r["rules"] = json.loads(r["rules"]) if isinstance(r["rules"], str) else r["rules"]
-    return out
+    _pools_migrated()
+    return user_store.list_pools(current())
 
 
 @app.post("/api/pools")
@@ -513,15 +520,15 @@ def save_pool(req: PoolReq):
     body = {"rules": [r.model_dump() for r in req.rules], "industries": req.industries, "exclude_st": req.exclude_st,
             "expr": req.expr or None, "order": [o.model_dump() for o in req.order], "limit": req.limit,
             "weights": [w.model_dump() for w in req.weights]}
-    with connect(read_only=False) as con:
-        con.execute("INSERT INTO stock_pool (pool_id, name, rules) VALUES (?, ?, ?)", [pid, req.name, json.dumps(body)])
+    _pools_migrated()
+    user_store.add_pool(pid, current(), req.name, body)
     return {"pool_id": pid}
 
 
 @app.delete("/api/pools/{pool_id}")
 def delete_pool(pool_id: str):
-    with connect(read_only=False) as con:
-        con.execute("DELETE FROM stock_pool WHERE pool_id = ?", [pool_id])
+    _pools_migrated()
+    user_store.delete_pool(pool_id)
     return {"ok": True}
 
 
@@ -557,10 +564,11 @@ def _pool_filters(pool_id, rules, industries, expr):
     rules, industries = list(rules), list(industries)
     exprs = [expr] if expr else []
     if pool_id:
-        pool = query_df("SELECT rules FROM stock_pool WHERE pool_id = ?", [pool_id])
-        if pool.empty:
+        _pools_migrated()
+        pool = user_store.get_pool(pool_id)
+        if pool is None:
             raise HTTPException(404, "股票池不存在")
-        body = json.loads(pool.rules.iloc[0])
+        body = pool["rules"]
         rules += body.get("rules", [])
         industries += body.get("industries", [])
         if body.get("expr"):

@@ -4,7 +4,6 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Loading, PageHeader, Segmented, cx } from '../components/ui'
 import { Chart, axisStyle } from '../components/Chart'
 import { DataTable } from '../components/DataTable'
-import type { Risk } from '../components/RiskPanel'
 import { FILTER_EXAMPLES, FormulaExamples } from '../components/FormulaExamples'
 import { FactorSelect, FormulaInput, NeutralToggle, UniverseSelect } from '../components/FactorSelect'
 import { TimeRange, drawdown, sliceWindow, windowBounds, type Win } from '../components/TimeRange'
@@ -24,7 +23,6 @@ interface Result {
   yearly: { year: number; ret: number | null; bench: number | null }[]
   holdings: { date: string | null; stocks: Row[] }
   n_rebalance: number
-  risk?: Risk
 }
 
 const TEMPLATES: { name: string; factors: FactorIn[] }[] = [

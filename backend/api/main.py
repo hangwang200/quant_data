@@ -17,7 +17,7 @@ from fastapi.responses import ORJSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend.config import BENCHMARKS, ROOT
+from backend.config import BENCHMARKS, OVERVIEW_INDEXES, ROOT
 from backend.db.conn import connect, query_df
 from backend.factors.build import FACTORS
 from backend import screener, user_store
@@ -154,7 +154,9 @@ def market_overview(date: dt.date | None = None):
         SELECT code, date, close, pct_chg FROM index_daily
         WHERE date <= ? ORDER BY date""", [date])
     indices = []
-    for code, name in _benchmarks().items():
+    bench = _benchmarks()
+    for code in (OVERVIEW_INDEXES if current() == "cn" else bench):
+        name = bench[code]
         g = idx[idx.code == code]
         if g.empty:
             continue

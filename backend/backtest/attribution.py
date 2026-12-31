@@ -115,14 +115,15 @@ def _view(group: pd.DataFrame, ind: pd.DataFrame, sty: pd.DataFrame, ind_x: pd.D
 
 
 def _bench_codes(benchmark: str):
-    """返回函数 d -> 基准成分代码集合（None 表示全部沪市股票）。"""
+    """返回函数 d -> 基准成分代码集合。"""
     if benchmark.startswith("hk."):
         return lambda d, codes: U.universe_codes("hkc100" if benchmark == "hk.HKC100" else "all", d) or set(codes)
     if benchmark.startswith("us."):
         return lambda d, codes: U.universe_codes("ndx" if benchmark == "us.NDX" else "spx", d)
     idx = {"sh.000300": "hs300", "sh.000905": "zz500"}.get(benchmark)
-    if idx is None:
-        return lambda d, codes: {c for c in codes if c.startswith("sh.")}
+    if idx is None:  # 没有历史成分的指数用整个板块近似
+        prefix = {"sz.399006": ("sz.300", "sz.301"), "sh.000688": ("sh.688", "sh.689")}.get(benchmark, ("sh.",))
+        return lambda d, codes: {c for c in codes if c.startswith(prefix)}
     return lambda d, codes: U.universe_codes(idx, d)
 
 

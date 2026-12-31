@@ -25,7 +25,12 @@ FIN_START_YEAR = 2013
 BENCHMARKS = {
     "sh.000300": "沪深300",
     "sh.000905": "中证500",
+    "sz.399006": "创业板指",
+    "sh.000688": "科创50",
     "sh.000001": "上证指数",
 }
+
+# 市场总览展示的 A 股指数：大盘、中盘、创业板、科创板各一个，不放和沪深300 大量重叠的上证指数
+OVERVIEW_INDEXES = ["sh.000300", "sh.000905", "sz.399006", "sh.000688"]
 
 ETL_WORKERS = int(os.environ.get("QUANT_ETL_WORKERS", "4"))

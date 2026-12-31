@@ -6,6 +6,7 @@ import { Chart, axisStyle } from '../components/Chart'
 import { DataTable, type Col } from '../components/DataTable'
 import { StockSearch } from '../components/StockSearch'
 import { RiskAlerts } from '../components/RiskAlerts'
+import { FairValueButton, type Fair, type FairRule } from '../components/FairValue'
 import { NotesPanel, type Note } from '../components/Notes'
 import { TagEditor, removeWatch, saveWatch, type WatchItem } from '../components/WatchControls'
 import { useFetch, useStored } from '../lib/hooks'
@@ -21,9 +22,9 @@ interface Item extends WatchItem {
   name: string; industry: string | null; date: string | null; close?: number; pct_chg?: number; pe_ttm?: number | null; pb?: number | null
   roe_ann?: number | null; val: Record<Metric, Record<Basis, number | null>>
   biz_auto: number | null; biz_parts: Record<string, { value: number | null; rank: number | null }>
-  n_notes: number; last_note: Note | null
+  n_notes: number; last_note: Note | null; fair: Fair | null
 }
-interface Data { date: string | null; years: number; biz_parts: Record<string, string>; rows: Item[] }
+interface Data { date: string | null; years: number; biz_parts: Record<string, string>; rows: Item[]; fair_rule: FairRule }
 type Quad = 'cheap_good' | 'rich_good' | 'cheap_bad' | 'rich_bad'
 const QUADS: { key: Quad; label: string }[] = [
   { key: 'cheap_good', label: '便宜 · 好生意' }, { key: 'rich_good', label: '贵 · 好生意' },
@@ -244,6 +245,7 @@ export default function Watch() {
             <div className="flex items-center gap-2">对比范围<Segmented value={basis} onChange={setBasis} options={[{ value: 'self', label: '自身历史' }, { value: 'market', label: '全市场' }]} /></div>
             {basis === 'self' && <Segmented value={years} onChange={setYears} options={[3, 5, 10].map(y => ({ value: y, label: `${y}年` }))} />}
             <input className="field h-8 w-44 text-[13px]" placeholder="名称、行业或标签" value={q} onChange={e => setQ(e.target.value)} />
+            <FairValueButton rows={rows} board={metric} rule={data.fair_rule} years={data.years} date={data.date} onSave={(code, ch) => act(() => saveWatch(code, ch))} />
             {allTags.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">标签
                 {allTags.map(t => <button key={t} className="cursor-pointer" aria-pressed={t === activeTag} onClick={() => setTag(t === activeTag ? null : t)}><Badge tone={t === activeTag ? 'accent' : 'neutral'}>{t} {scored.filter(r => r.tags.includes(t)).length}</Badge></button>)}

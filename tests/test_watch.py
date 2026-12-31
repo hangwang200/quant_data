@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import config, user_store
-from backend.watch_board import biz_scores, self_percentile
+from backend.watch_board import biz_scores, fair_value, peer_multiple, self_percentile
 
 D = dt.date
 
@@ -52,6 +52,36 @@ def test_self_percentile_per_metric():
     assert self_percentile(h, days[0].date(), "pb") == 0
 
 
+def _snap(rows):
+    df = pd.DataFrame(rows, columns=["industry", "pe_ttm", "pb", "float_mv"])
+    df["sector"] = None
+    return df
+
+
+def test_peer_multiple_is_cap_weighted_and_falls_back():
+    # 行业整体 PE = 总市值 ÷ 总利润：大公司 100 亿 / PE 10，小公司各 1 亿 / PE 100 → 约 10.9，而中位数是 100
+    rows = [("水泥", 10, 1, 100)] + [("水泥", 100, 5, 1)] * 9 + [("水泥", -5, 1, 50)]
+    m, group, n = peer_multiple(_snap(rows), "pe_ttm", "水泥")
+    assert (group, n) == ("水泥", 10) and m == pytest.approx(109 / 10.09)
+    m, group, n = peer_multiple(_snap(rows[:5] + [("其他", 20, 2, 10)] * 6), "pe_ttm", "水泥")
+    assert group == "全市场" and n == 11  # 同行业不足 10 家
+
+
+def test_fair_value_parts():
+    days = pd.bdate_range("2020-01-01", periods=300)
+    h = pd.DataFrame({"date": days, "close": 10.0, "pe_ttm": np.linspace(10, 29.9, 300), "pb": np.linspace(1, 2.99, 300)})
+    h.loc[299, ["pe_ttm", "pb"]] = [20.0, 2.0]  # 现价 10：每股收益 0.5，每股净资产 5
+    snap = _snap([("x", 40, 4, 1)] * 10)
+    f = fair_value(h, days[0].date(), snap, "x")
+    pe, pb = f["parts"]["pe_ttm"], f["parts"]["pb"]
+    assert f["close"] == 10 and pe["per_share"] == 0.5 and pb["per_share"] == 5
+    assert (pe["peer_mult"], pb["peer_mult"]) == (40, 4)
+    assert pe["floor_mult"] == pytest.approx(h.pe_ttm.quantile(0.1), abs=0.01)
+    h.loc[299, "pe_ttm"] = np.nan  # 亏损：PE 无效
+    assert fair_value(h, days[0].date(), snap, "x")["parts"]["pe_ttm"] is None
+    assert fair_value(h, days[200].date(), snap, "x")["parts"]["pb"]["floor_mult"] is None  # 历史不足一年
+
+
 def test_watch_partial_update_and_board(client):
     u = "/api/watch/sh.600001"
     assert client.put(u, json={"tags": [" 白酒 ", "白酒", "", "核心"]}).json()["tags"] == ["白酒", "核心"]
@@ -64,6 +94,10 @@ def test_watch_partial_update_and_board(client):
     b = client.get("/api/watch/board?years=5").json()
     assert [x["name"] for x in b["rows"]] == ["稳涨"] and set(b["rows"][0]["val"]) == {"pe_ttm", "pb"}
     assert b["rows"][0]["val"]["pe_ttm"]["market"] is not None
+    assert set(b["rows"][0]["fair"]["parts"]) == {"pe_ttm", "pb"} and b["fair_rule"]["gap_band"] == 20
+    assert client.put(u, json={"fair_pe": 18.5}).json()["fair_pe"] == 18.5
+    assert client.put(u, json={"fair_pb": 0}).status_code == 422
+    assert client.put(u, json={"fair_pe": None}).json()["fair_pe"] is None
     client.delete(u)
     assert client.get("/api/watch").json() == []
 

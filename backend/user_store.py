@@ -15,8 +15,10 @@ from backend.market import market_of
 
 # 建表之后新增的列：已有的 user.db 打开时补上
 _NEW_COLUMNS = {"val_manual_pb": "REAL",   # 按 PB 看时的手动估值分
-                "val_metric": "TEXT"}      # 这家公司固定用 pe_ttm / pb；空 = 跟随看板
-WATCH_FIELDS = ("tags", "val_manual", "val_manual_pb", "val_metric", "biz_manual")
+                "val_metric": "TEXT",      # 这家公司固定用 pe_ttm / pb；空 = 跟随看板
+                "fair_pe": "REAL",         # 手动设定的合理 PE；空 = 用同行业整体 PE
+                "fair_pb": "REAL"}         # 手动设定的合理 PB
+WATCH_FIELDS = ("tags", "val_manual", "val_manual_pb", "val_metric", "biz_manual", "fair_pe", "fair_pb")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS watch (

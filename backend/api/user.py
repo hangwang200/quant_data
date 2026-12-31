@@ -12,6 +12,7 @@ from backend.market import current, use_market
 
 router = APIRouter()
 Score = Annotated[float, Field(ge=0, le=100)]
+Multiple = Annotated[float, Field(gt=0, le=10000)]
 Tag = Annotated[str, StringConstraints(max_length=20)]
 Content = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)]
 
@@ -28,6 +29,8 @@ class WatchReq(BaseModel):
     val_manual_pb: Score | None = None
     val_metric: Literal["pe_ttm", "pb"] | None = None
     biz_manual: Score | None = None
+    fair_pe: Multiple | None = None
+    fair_pb: Multiple | None = None
 
 
 @router.get("/api/watch")

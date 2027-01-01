@@ -11,6 +11,9 @@ export const FILTER_EXAMPLES: Example[] = [
   { title: '综合得分前 10 只', expr: 'top(rank(ep) + rank(roe_ann), 10)', desc: 'top 里可以直接写组合公式' },
   { title: 'ROE 前 100 且 PE 最低 100', expr: 'top(roe_ann, 100) and bottom(where(pe_ttm > 0, pe_ttm, 1 / 0), 100)', desc: '两个名单取交集' },
   { title: '只要前 10%（按比例）', expr: 'rank(dividend_yield) > 0.9', desc: 'rank 是 0–1 的排名，0.9 以上即前 10%' },
+  ...(byMarket({ cn: true, hk: false, us: false }) ? [
+    { title: '行业内人均净利润前 10%', expr: 'ind_rank(net_profit_pc) > 0.9', desc: '只和同行比，不会全选到银行、能源' },
+  ] : []),
 ]
 
 /** 打分公式：每只股票一个分数，用于因子分析、回测打分 */

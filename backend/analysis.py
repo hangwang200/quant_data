@@ -342,7 +342,10 @@ def factor_scoreboard(start: dt.date, end: dt.date | None, universe: str = "all"
     meta = all_factors()
     P, sig = _setup(start, end, freq)
     names = []
-    for n in meta:  # 跳过计算出错的公式因子
+    from backend.etl.staff import STAFF_FIELDS
+    for n in meta:  # 跳过计算出错的公式因子；人均指标 2026 年起才有，历史太短不参与排名
+        if n in STAFF_FIELDS:
+            continue
         try:
             U.snapshot_columns([n])
             names.append(n)

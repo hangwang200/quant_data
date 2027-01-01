@@ -12,8 +12,10 @@
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.0",
     "@fontsource/jetbrains-mono": "^6.0.0",
+    "@lexical/react": "^0.54.0",
     "echarts": "^6.1.0",
     "echarts-for-react": "^3.1.0",
+    "lexical": "^0.54.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.6"

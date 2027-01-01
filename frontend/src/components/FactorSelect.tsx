@@ -1,3 +1,4 @@
+import { FormulaEditor, type FormulaMode } from './FormulaEditor'
 import type { SelectHTMLAttributes } from 'react'
 import { useMeta } from '../lib/meta'
 import { cx } from './ui'
@@ -48,12 +49,10 @@ export function NeutralToggle({ value, onChange }: { value: string[]; onChange: 
   )
 }
 
-/** 公式输入框（等宽字体） */
-export function FormulaInput({ value, onChange, placeholder, rows = 2 }: {
+/** 公式输入框：带因子、字段和函数的自动补全（见 FormulaEditor） */
+export function FormulaInput({ value, onChange, placeholder, rows = 2, mode, names }: {
   value: string; onChange: (v: string) => void; placeholder?: string; rows?: number
+  mode?: FormulaMode; names?: Record<string, string>
 }) {
-  return (
-    <textarea className="field num min-h-0 w-full resize-y py-2 font-mono text-[12.5px] leading-relaxed" rows={rows} spellCheck={false}
-      value={value} placeholder={placeholder} onChange={e => onChange(e.target.value)} />
-  )
+  return <FormulaEditor value={value} onChange={onChange} placeholder={placeholder} rows={rows} mode={mode} names={names} />
 }

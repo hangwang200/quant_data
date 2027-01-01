@@ -99,6 +99,11 @@ export function MarketIndicators() {
     if (m && Object.keys(m.saved).length) g['融合指标'] = Object.entries(m.saved).map(([k, v]) => [k, v.label])
     return g
   }, [m])
+  // 融合公式的自动补全词表：内置指标 + 已保存的融合指标
+  const indicatorNames = useMemo(() => Object.fromEntries([
+    ...Object.entries(m?.builtin ?? {}).map(([k, v]) => [k, v.label]),
+    ...Object.entries(m?.saved ?? {}).map(([k, v]) => [k, v.label]),
+  ]), [m])
   // 颜色跟随指标本身（按全部指标的固定顺序分配），不随选择顺序变化
   const allKeys = Object.keys(m?.builtin ?? {}).concat(Object.keys(m?.saved ?? {}))
   const colorOf = (k: string) => c.series[Math.max(0, allKeys.indexOf(k)) % c.series.length]
@@ -159,7 +164,7 @@ export function MarketIndicators() {
           <div className="grid gap-3 md:grid-cols-[160px_180px_1fr]">
             <Field label="标识名"><input className="field font-mono" value={name} onChange={e => setName(e.target.value.toLowerCase())} /></Field>
             <Field label="显示名称"><input className="field" value={label} onChange={e => setLabel(e.target.value)} /></Field>
-            <Field label="公式（引用指标标识名，见上方按钮的悬停提示或下方列表）"><FormulaInput value={expr} onChange={setExpr} /></Field>
+            <Field label="公式（引用指标标识名，见上方按钮的悬停提示或下方列表）"><FormulaInput value={expr} onChange={setExpr} mode="market" names={indicatorNames} /></Field>
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <div className="text-[12px]">{prev == null ? null : prev.ok

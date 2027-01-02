@@ -12,6 +12,7 @@ from backend.market import current, use_market
 
 router = APIRouter()
 Score = Annotated[float, Field(ge=0, le=100)]
+Multiple = Annotated[float, Field(gt=0, le=10000)]
 Tag = Annotated[str, StringConstraints(max_length=20)]
 Content = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)]
 
@@ -28,6 +29,8 @@ class WatchReq(BaseModel):
     val_manual_pb: Score | None = None
     val_metric: Literal["pe_ttm", "pb"] | None = None
     biz_manual: Score | None = None
+    fair_pe: Multiple | None = None
+    fair_pb: Multiple | None = None
 
 
 @router.get("/api/watch")
@@ -38,6 +41,24 @@ def watch_list():
 @router.get("/api/watch/board")
 def watch_board_view(years: int = Query(5, ge=1, le=15)):
     return watch_board.board(years)
+
+
+@router.get("/api/watch/risk")
+def watch_risk():
+    """关注公司的风险警示（仅 A 股）。"""
+    if current() != "cn":
+        return {"date": None, "rows": [], "cats": [], "fetched": {}, "unsupported": True}
+    from backend import risk_alerts
+    return risk_alerts.board()
+
+
+@router.post("/api/watch/risk/refresh")
+def watch_risk_refresh():
+    """拉取关注公司的近期公告、质押比例、审计意见（关注几十家约半分钟）。"""
+    if current() != "cn":
+        return {"errors": []}
+    from backend import risk_alerts
+    return risk_alerts.refresh()
 
 
 @router.put("/api/watch/{code}")

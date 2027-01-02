@@ -109,6 +109,9 @@ def invalidate():
 
 def all_factors() -> dict[str, dict]:
     out = {**FACTORS, **custom_factors()}
+    if market.current() == "cn":   # 人均经营指标只有 A 股（factor_view 里接入）
+        from backend.etl.staff import STAFF_FIELDS
+        out = {**FACTORS, **STAFF_FIELDS, **custom_factors()}
     if market.current() == "hk":   # 溢价率越高，说明 H 股相对 A 股越便宜
         out["ah_premium"] = FACTORS["ah_premium"] | {"better": "high"}
     return out
@@ -182,7 +185,8 @@ def _check(node, names: set, known: set, funcs: set = _FUNCS):
 
 def referenced(expr: str, exclude: str | None = None) -> set[str]:
     """公式直接引用的名字（因子 / 字段 / 其他公式因子）。"""
-    known = set(FACTORS) | set(EXTRA_FIELDS) | (set(custom_factors()) - {exclude})
+    known = set(all_factors()) | set(EXTRA_FIELDS)
+    known.discard(exclude)
     names: set[str] = set()
     _check(_parse(expr), names, known)
     return names
@@ -438,7 +442,7 @@ class _Evaluator:
 def evaluate(expr: str, df: pd.DataFrame, by: str | None = "date") -> pd.Series:
     """在 DataFrame 上计算公式。by: 截面函数（rank/zscore…）的分组列；单截面时自动忽略。"""
     tree = _parse(expr)
-    known = set(FACTORS) | set(EXTRA_FIELDS) | set(custom_factors())
+    known = set(all_factors()) | set(EXTRA_FIELDS)
     _check(tree, set(), known)
     r = _Evaluator(df, by).eval(tree.body)
     if not isinstance(r, pd.Series):

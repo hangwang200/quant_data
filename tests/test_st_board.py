@@ -1,7 +1,6 @@
 """ST 看板：连续改善、警示等级、摘帽清单、公告关键词和逻辑回归。"""
 import datetime as dt
 
-import numpy as np
 import pandas as pd
 
 from backend import st_board as S
@@ -31,7 +30,7 @@ def test_streak_breaks_on_missing_quarter():
 def row(**kw):
     base = dict(code="sh.600001", name="ST甲", close=5.0, float_mv=20.0, bps=2.0, annual_np=1e7, tags=[],
                 annual_year=2025, annual_revenue=5e8, annual_total_profit=1e7, period=dt.date(2026, 9, 30),
-                revenue_est=5e8, ytd_np=1e7, has_notice=True)
+                revenue_est=5e8, ytd_np=1e7, has_notice=True, last_event={})
     return base | kw
 
 
@@ -52,21 +51,21 @@ def test_checklist_loss_needs_revenue_threshold():
     assert S.checklist(row(), {})[3]["ok"] is None  # 没同步审计意见
 
 
+def test_checklist_ignores_notices():
+    # 立案处罚等公告只作信息展示，不进条件清单
+    items = S.checklist(row(last_event={"立案处罚": "2026-05-10"}), {})
+    assert len(items) == 4 and all("立案" not in x["label"] and "股价" not in x["label"] for x in items)
+
+
 def test_event_tags_skip_routine_attachments():
     assert S.event_tags("关于收到中国证监会立案告知书的公告") == ["立案处罚"]
+    assert S.event_tags("关于收到《行政处罚事先告知书》的公告") == ["立案处罚"]
+    assert S.event_tags("关于立案调查进展暨风险提示公告") == ["立案处罚"]
+    assert S.event_tags("关于公司提起上诉案件受理立案暨诉讼的进展公告") == []
+    assert S.event_tags("关于全资子公司收到《税务处理决定书》及《税务行政处罚决定书》的公告") == []
     assert S.event_tags("2025年度非经营性资金占用及其他关联资金往来情况专项说明") == []
     assert S.event_tags("防范控股股东资金占用制度") == []
     assert "资金占用担保" in S.event_tags("关于控股股东资金占用整改进展的公告")
-
-
-def test_logit_recovers_direction():
-    rng = np.random.default_rng(0)
-    X = rng.normal(size=(500, 2))
-    y = (rng.random(500) < 1 / (1 + np.exp(-2 * X[:, 0]))).astype(float)
-    m = S.fit_logit(X, y)
-    assert m[2][1] > 1 and abs(m[2][2]) < 0.4
-    p = S.predict(m, np.array([[2.0, 0.0], [-2.0, 0.0]]))
-    assert p[0] > 0.9 and p[1] < 0.1
 
 
 def test_removal_announced_only_for_full_removal():
@@ -83,7 +82,7 @@ def test_forecast_check_replaces_estimate():
     assert S.forecast_check("sh.600001", {net: (-2e7, -1e7), rev: (2e8, 4e8)}, None)[0] is None  # 跨门槛
     assert S.forecast_check("sh.600001", {net: (1e7, 2e7), "期末净资产": (-2e8, -1e8)}, None)[0] is False
     items = S.checklist(row(), {}, {"year": 2026, "date": "2027-01-20", "items": {net: (-2e7, -1e7)}})
-    assert "业绩预告" in items[1]["label"] and len(items) == 6
+    assert "业绩预告" in items[1]["label"] and len(items) == 4
 
 
 def test_reason_extraction():

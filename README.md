@@ -34,6 +34,7 @@ cd frontend && npm install && npm run dev      # 打开 http://localhost:5173
 | `python -m backend.cli hk` / `ah` | 港股全部数据（约 10 分钟）/ 只更新 A+H 公司的 H 股行情；都会重算 AH 溢价率 |
 | `python -m backend.cli prices` | 仅增量更新行情（全 A 股，已退市且已有数据的跳过） |
 | `python -m backend.cli finextra` | 补拉资产负债表/现金流量表字段（存货、应收、其他应付、经营现金流等，约 35 分钟），供财报页「指标分层」使用 |
+| `python -m backend.cli staff` | 全 A 股员工人数（东方财富 F10，约 20 秒），供个股看板「经营水平（人均）」和选股器（A 股字段 `revenue_pc` / `op_profit_pc` / `net_profit_pc`，万元/人，及 `emp_num`；年报可用日起生效，也可用于公式和回测）；数据源只有最新一期，按最新年报年度存，建议每年年报季后跑一次 |
 | `python -m backend.cli st` / `shares` / `members` / `dividends` | 历史 ST / 退市股流通股本 / 历史成分股 / 分红送配 |
 | `python -m backend.cli financials --date 2024-12-31` | 下载指定报告期财报（可多次 `--date`） |
 | `python -m backend.cli factors [--all]` | 仅重建因子表和情绪指数；`--all` 同时重建美股、港股（拉取新代码后若新增了因子，需运行一次） |
@@ -131,9 +132,13 @@ Windows 下 DuckDB 打开文件时会加独占锁，否则上传会报 `Permissi
 ## 关注看板与公司笔记
 
 A 股、美股各自显示，数据都存在 `data/user.db`（SQLite，不进 Git）。它与行情库分开，重建或下载行情库不会影响它；
-**`hf_data.py` 不会上传这个文件，换机器时需自行复制。**
+**`hf_data.py` 不会上传这个文件，换机器时需自行复制。** 选股器保存的条件（股票池）也存在这里；
+旧版存在行情库 `stock_pool` 表里的，首次打开选股器时会自动导入一次。
 
 - **关注**：在个股看板、选股器或关注看板里添加，可自定义标签。
+- **风险警示**（仅 A 股）：关注看板顶部按 ST 与退市、财务恶化、股价与估值、公告与质押四类检测，分高 / 中 / 低三级；
+  公告、质押和审计意见点「检查新公告与质押」拉取（复用 ST 看板的表）。规则和阈值见 `backend/risk_alerts.py` 顶部说明。
+  回测页原有的组合「风险」页签已移除。
 - **四象限**：横轴估值（便宜 / 贵），纵轴生意模式（坏 / 好），以 50 分为界。两个分数先自动计算，可手动覆盖；口径见 `backend/watch_board.py` 顶部说明。
 - **笔记**：自动记录创建和修改时间；「公司笔记」页按关键字（正文、公司名、代码、标签）和日期查找。
 
@@ -163,7 +168,7 @@ backend/
   analysis.py   因子分析（IC/IR、分层、相关性、看板）
   formula.py    公式因子（安全表达式解析与截面求值）
   screener.py   选股规则
-  user_store.py 关注列表与笔记的存取（data/user.db）；watch_board.py 四象限打分与笔记检索
+  user_store.py 关注列表、笔记、选股器保存的条件的存取（data/user.db）；watch_board.py 四象限打分与笔记检索
   api/main.py   FastAPI；api/user.py 关注与笔记接口
   cli.py        命令行
 scripts/
@@ -179,7 +184,7 @@ tests/          合成数据测试
 python -m backend.cli stinfo   # 当前 ST 股的扣非、审计意见、公告标题 + 退市股历史财报，约 8 分钟
 ```
 
-先更新行情再运行。页面口径与局限见 `backend/st_board.py` 顶部说明。
+先更新行情再运行。页面用模板、过滤（警示程度、公告事件、行业、数值条件）和多键排序挑公司，保存的条件存在浏览器本地。口径与局限见 `backend/st_board.py` 顶部说明。
 
 公告原文摘录来自东方财富公告正文接口，请求过快会被限流；`stinfo` 中途停下时稍后重跑即可，已摘录的会跳过。关注股提醒只在打开 ST 看板页时检查。
 

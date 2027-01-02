@@ -11,6 +11,8 @@ export interface Meta {
   n_stocks?: number
   industries?: string[]
   factors: Record<string, FactorMeta>
+  /** 公式里能直接用的原始字段 {名字: 说明} */
+  fields?: Record<string, string>
   benchmarks: Record<string, string>
   universes: Record<string, string>
   /** 最新交易日只更新了部分股票时给出 */

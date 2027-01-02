@@ -127,6 +127,19 @@ def test_market_field_in_stock_formula(synth_db):
     assert len(df) == 0
 
 
+def test_screen_weighted_score(synth_db):
+    from backend import screener
+    w = [{"field": "roe_ann", "weight": 2, "desc": True}, {"field": "pe_ttm", "weight": 1, "desc": False}]
+    assert screener.score_expr(w) == "(2 * fillna(rank(roe_ann), 0) + 1 * fillna(rank(-pe_ttm), 0)) * 100 / 3"
+    df = screener.screen([], weights=w, order=[{"field": "_score", "desc": True}])
+    s = df["_score"].tolist()
+    assert s == sorted(s, reverse=True) and 0 <= min(s) and max(s) <= 100
+    asc = screener.screen([], weights=w, order=[{"field": "_score", "desc": False}])
+    assert asc.code.tolist() == df.code.tolist()[::-1] or asc["_score"].is_monotonic_increasing
+    with pytest.raises(ValueError):
+        screener.score_expr([{"field": "roe_ann", "weight": 0}])
+
+
 def test_group_members_match_quantile_returns(synth_db, monkeypatch):
     """分组列表与分层回测口径一致；可试算未保存的公式，且不影响其他请求。"""
     from fastapi.testclient import TestClient

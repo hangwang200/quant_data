@@ -11,10 +11,15 @@ export interface Col {
   width?: number
 }
 
-export function DataTable({ cols, rows, onRowClick, maxHeight = 560, initialSort, pageSize = 100, rowKey = 'code' }: {
+/** frozen：前几列左右滑动时固定（这些列需要设 width） */
+export function DataTable({ cols, rows, onRowClick, maxHeight = 560, initialSort, pageSize = 100, rowKey = 'code', frozen = 0 }: {
   cols: Col[]; rows: Row[]; onRowClick?: (r: Row) => void; maxHeight?: number
-  initialSort?: { key: string; desc: boolean }; pageSize?: number; rowKey?: string
+  initialSort?: { key: string; desc: boolean }; pageSize?: number; rowKey?: string; frozen?: number
 }) {
+  // 固定列的 left 偏移 = 前面固定列宽度之和
+  const lefts = cols.slice(0, frozen).reduce<number[]>((a, _c, i) => [...a, i ? a[i - 1] + (cols[i - 1].width ?? 0) : 0], [])
+  const stick = (i: number) => (i < frozen ? { position: 'sticky' as const, left: lefts[i], width: cols[i].width, minWidth: cols[i].width, maxWidth: cols[i].width } : undefined)
+  const edge = (i: number) => i === frozen - 1 && 'shadow-[inset_-1px_0_0_var(--color-line)]'
   const [sort, setSort] = useState(initialSort ?? null)
   const [limit, setLimit] = useState(pageSize)
   const sorted = useMemo(() => {
@@ -34,13 +39,13 @@ export function DataTable({ cols, rows, onRowClick, maxHeight = 560, initialSort
       <table className="w-full border-collapse text-[13px]">
         <thead className="sticky top-0 z-10 bg-surface">
           <tr>
-            {cols.map(c => {
+            {cols.map((c, i) => {
               const active = sort?.key === c.key
               const can = c.sortable !== false
               return (
-                <th key={c.key} style={{ width: c.width }}
+                <th key={c.key} style={stick(i) ?? { width: c.width }}
                   onClick={() => can && setSort(s => (s?.key === c.key ? { key: c.key, desc: !s.desc } : { key: c.key, desc: true }))}
-                  className={cx('border-b border-line px-3 py-2.5 text-[12px] font-medium whitespace-nowrap select-none',
+                  className={cx('border-b border-line bg-surface px-3 py-2.5 text-[12px] font-medium whitespace-nowrap select-none', i < frozen && 'z-20', edge(i),
                     c.align === 'right' ? 'text-right' : 'text-left', can && 'cursor-pointer hover:text-text',
                     active ? 'text-accent-text' : 'text-muted')}>
                   {c.label}{active && (sort!.desc ? ' ↓' : ' ↑')}
@@ -52,9 +57,10 @@ export function DataTable({ cols, rows, onRowClick, maxHeight = 560, initialSort
         <tbody>
           {shown.map((r, i) => (
             <tr key={r[rowKey] ?? i} onClick={() => onRowClick?.(r)}
-              className={cx('border-b border-line/70 transition-colors', onRowClick && 'cursor-pointer hover:bg-surface-2')}>
-              {cols.map(c => (
-                <td key={c.key} className={cx('num px-3 py-2.5 whitespace-nowrap', c.align === 'right' && 'text-right')}>
+              className={cx('group border-b border-line/70 transition-colors', onRowClick && 'cursor-pointer hover:bg-surface-2')}>
+              {cols.map((c, i) => (
+                <td key={c.key} style={stick(i)} className={cx('num px-3 py-2.5 whitespace-nowrap', c.align === 'right' && 'text-right',
+                  i < frozen && cx('z-[5] bg-surface', onRowClick && 'group-hover:bg-surface-2'), edge(i))}>
                   {c.render ? c.render(r) : (r[c.key] ?? '—')}
                 </td>
               ))}
